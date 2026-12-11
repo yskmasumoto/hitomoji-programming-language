@@ -10,7 +10,7 @@ H1 は、すべての識別子と命令を英数字1文字に凝縮した、ミ�
 ## プロジェクト構成
 
 ```
-mylang-project/
+hitomoji-programming-language/
 ├── test.h1, test2.h1    サンプル H1 ソース
 └── transpile/           Rust → C トランスパイラ + ビルドツール (Cargo プロジェクト)
 ```
