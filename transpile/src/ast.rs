@@ -87,6 +87,7 @@ impl fmt::Display for BinOp {
 pub enum Expr {
     Int(i64),
     Float(f64),
+    Str(String),
     Ident(String),
     Binary {
         op: BinOp,

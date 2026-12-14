@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::ast::{Expr, Function, Program, Stmt, TypeRef};
+use crate::ast::{BinOp, Expr, Function, Program, Stmt, TypeRef};
 use crate::error::SemanticError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,6 +249,7 @@ impl SemanticAnalyzer {
         match expr {
             Expr::Int(_) => Ok(TypeRef::Int),
             Expr::Float(_) => Ok(TypeRef::Float),
+            Expr::Str(_) => Ok(TypeRef::Str),
             Expr::Ident(name) => scope.lookup(name).ok_or_else(|| {
                 SemanticError::UndefinedVariable {
                     name: name.clone(),
@@ -258,6 +259,25 @@ impl SemanticAnalyzer {
             Expr::Binary { op, lhs, rhs } => {
                 let lt = self.infer_type(lhs, scope)?;
                 let rt = self.infer_type(rhs, scope)?;
+
+                // 文字列演算: s + s (連結) と s == s (比較) のみ。暗黙変換は一切しない。
+                if matches!(op, BinOp::Add | BinOp::Eq)
+                    && (lt == TypeRef::Str || rt == TypeRef::Str)
+                {
+                    if lt != rt {
+                        return Err(SemanticError::OperandTypeMismatch {
+                            op: op.to_string(),
+                            lhs: lt.to_string(),
+                            rhs: rt.to_string(),
+                        });
+                    }
+                    return Ok(if *op == BinOp::Add {
+                        TypeRef::Str
+                    } else {
+                        TypeRef::Bool
+                    });
+                }
+
                 if op.is_arithmetic() {
                     assert_numeric(lt)?;
                     assert_numeric(rt)?;
@@ -508,6 +528,127 @@ mod tests {
     fn get_declares_variable() {
         let src = "F m:v () {\n  G n:i\n  O n\n}\n";
         assert!(analyze(src).is_ok());
+    }
+
+    // ---- string ------------------------------------------------------
+
+    #[test]
+    fn string_var_decl_and_output_ok() {
+        assert!(analyze("s:s = \"hi\"\nO s\nO \"lit\"\n").is_ok());
+    }
+
+    #[test]
+    fn string_reassign_ok() {
+        assert!(analyze("s:s = \"a\"\ns = \"b\"\n").is_ok());
+    }
+
+    #[test]
+    fn string_to_int_rejected() {
+        let err = analyze("v:i = \"5\"\n").unwrap_err();
+        assert!(matches!(err, SemanticError::AssignTypeMismatch { .. }));
+    }
+
+    #[test]
+    fn int_to_string_rejected() {
+        let err = analyze("s:s = 5\n").unwrap_err();
+        assert!(matches!(err, SemanticError::AssignTypeMismatch { .. }));
+    }
+
+    #[test]
+    fn string_to_bool_and_float_rejected() {
+        assert!(matches!(
+            analyze("b:b = \"x\"\n").unwrap_err(),
+            SemanticError::AssignTypeMismatch { .. }
+        ));
+        assert!(matches!(
+            analyze("f:f = \"x\"\n").unwrap_err(),
+            SemanticError::AssignTypeMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn string_concat_ok() {
+        assert!(analyze("s:s = \"a\" + \"b\" + \"c\"\nO s\n").is_ok());
+    }
+
+    #[test]
+    fn string_plus_int_rejected() {
+        let err = analyze("O \"a\" + 1\n").unwrap_err();
+        assert!(matches!(err, SemanticError::OperandTypeMismatch { .. }));
+        let err = analyze("O 1 + \"a\"\n").unwrap_err();
+        assert!(matches!(err, SemanticError::OperandTypeMismatch { .. }));
+    }
+
+    #[test]
+    fn string_other_arithmetic_rejected() {
+        for op in ["-", "*", "/"] {
+            let err = analyze(&format!("O \"a\" {op} \"b\"\n")).unwrap_err();
+            assert!(
+                matches!(err, SemanticError::ExpectedNumeric { .. }),
+                "op {op}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn string_equality_yields_bool() {
+        assert!(analyze("s:s = \"a\"\nI (s == \"a\") { O 1\n }\n").is_ok());
+    }
+
+    #[test]
+    fn string_equals_int_rejected() {
+        let err = analyze("O \"a\" == 1\n").unwrap_err();
+        assert!(matches!(err, SemanticError::OperandTypeMismatch { .. }));
+    }
+
+    #[test]
+    fn string_ordering_rejected() {
+        for op in ["<", ">"] {
+            let err = analyze(&format!("O \"a\" {op} \"b\"\n")).unwrap_err();
+            assert!(
+                matches!(err, SemanticError::ExpectedNumeric { .. }),
+                "op {op}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn string_as_condition_rejected() {
+        let err = analyze("I (\"a\") { O 1\n }\n").unwrap_err();
+        assert!(matches!(err, SemanticError::NonBooleanCondition { .. }));
+    }
+
+    #[test]
+    fn cast_involving_string_rejected() {
+        let err = analyze("O C \"5\":i\n").unwrap_err();
+        assert!(matches!(err, SemanticError::InvalidCast { .. }));
+        let err = analyze("v:i = 5\nO C v:s\n").unwrap_err();
+        assert!(matches!(err, SemanticError::InvalidCast { .. }));
+    }
+
+    #[test]
+    fn string_param_and_return_ok() {
+        let src = "F g:s (n:s) { R n + \"!\"\n }\nO g(\"hi\")\n";
+        assert!(analyze(src).is_ok());
+    }
+
+    #[test]
+    fn string_arg_type_mismatch() {
+        let src = "F g:s (n:s) { R n\n }\nO g(1)\n";
+        let err = analyze(src).unwrap_err();
+        assert!(matches!(err, SemanticError::ArgTypeMismatch { .. }));
+    }
+
+    #[test]
+    fn string_return_type_mismatch() {
+        let src = "F g:i () { R \"x\"\n }\n";
+        let err = analyze(src).unwrap_err();
+        assert!(matches!(err, SemanticError::ReturnTypeMismatch { .. }));
+    }
+
+    #[test]
+    fn get_string_ok() {
+        assert!(analyze("F m:v () {\n  G n:s\n  O n\n}\n").is_ok());
     }
 
     #[test]

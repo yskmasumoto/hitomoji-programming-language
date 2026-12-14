@@ -47,6 +47,11 @@ impl<'a> Tokenizer<'a> {
                 continue;
             }
 
+            if c == b'"' {
+                tokens.push(self.read_string()?);
+                continue;
+            }
+
             tokens.push(self.read_symbol()?);
         }
 
@@ -140,6 +145,66 @@ impl<'a> Tokenizer<'a> {
         } else {
             Ok(Token::new(TokenKind::Ident(c), line, col))
         }
+    }
+
+    /// `"..."` を読む。許可するエスケープは `\n` `\t` `\r` `\\` `\"` のみ。
+    /// 生の改行・EOF に当たったら未終端エラー。
+    fn read_string(&mut self) -> Result<Token, LexError> {
+        let line = self.line;
+        let col = self.col;
+        self.advance(); // 開き "
+
+        let mut bytes: Vec<u8> = Vec::new();
+        loop {
+            match self.peek() {
+                None | Some(b'\n') => return Err(LexError::UnterminatedString { line, col }),
+                Some(b'"') => {
+                    self.advance();
+                    break;
+                }
+                Some(b'\\') => {
+                    let esc_line = self.line;
+                    let esc_col = self.col;
+                    self.advance();
+                    let resolved = match self.peek() {
+                        None | Some(b'\n') => {
+                            return Err(LexError::UnterminatedString { line, col });
+                        }
+                        Some(b'n') => b'\n',
+                        Some(b't') => b'\t',
+                        Some(b'r') => b'\r',
+                        Some(b'\\') => b'\\',
+                        Some(b'"') => b'"',
+                        Some(_) => {
+                            let ch = self.current_char();
+                            return Err(LexError::InvalidEscape {
+                                ch,
+                                line: esc_line,
+                                col: esc_col,
+                            });
+                        }
+                    };
+                    bytes.push(resolved);
+                    self.advance();
+                }
+                Some(b) => {
+                    bytes.push(b);
+                    self.advance();
+                }
+            }
+        }
+
+        // 入力は &str 由来で、区切り位置は全て ASCII なので UTF-8 として常に妥当
+        let s = String::from_utf8(bytes).expect("string literal must be valid utf-8");
+        Ok(Token::new(TokenKind::Str(s), line, col))
+    }
+
+    /// 現在位置の (UTF-8 として) 1 文字を返す。エラーメッセージ用。
+    fn current_char(&self) -> char {
+        std::str::from_utf8(&self.source[self.pos..])
+            .ok()
+            .and_then(|s| s.chars().next())
+            .unwrap_or('\u{FFFD}')
     }
 
     fn read_symbol(&mut self) -> Result<Token, LexError> {
@@ -319,6 +384,94 @@ mod tests {
                 col: 1,
             }
         );
+    }
+
+    #[test]
+    fn string_literal_basic() {
+        assert_eq!(
+            kinds(r#"O "hello""#),
+            vec![
+                TokenKind::Instruction('O'),
+                TokenKind::Str("hello".into()),
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn string_literal_empty() {
+        assert_eq!(kinds(r#""""#), vec![TokenKind::Str(String::new()), TokenKind::Eof]);
+    }
+
+    #[test]
+    fn string_literal_escapes() {
+        assert_eq!(
+            kinds(r#""a\nb\tc\rd\\e\"f""#),
+            vec![TokenKind::Str("a\nb\tc\rd\\e\"f".into()), TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn string_literal_utf8() {
+        assert_eq!(
+            kinds(r#""こんにちは""#),
+            vec![TokenKind::Str("こんにちは".into()), TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn string_literal_keeps_uppercase_and_symbols() {
+        // 中身は命令や記号として解釈されない
+        assert_eq!(
+            kinds(r#""X@F:i""#),
+            vec![TokenKind::Str("X@F:i".into()), TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn string_followed_by_tokens_has_correct_span() {
+        let tokens = Tokenizer::new(r#"a:s = "xy" + b"#).tokenize().unwrap();
+        assert_eq!(tokens[4].kind, TokenKind::Str("xy".into()));
+        assert_eq!(tokens[4].span, crate::token::Span::new(1, 7));
+        assert_eq!(tokens[5].kind, TokenKind::Plus);
+        assert_eq!(tokens[5].span, crate::token::Span::new(1, 12));
+    }
+
+    #[test]
+    fn unterminated_string_at_eof() {
+        let err = Tokenizer::new(r#"O "abc"#).tokenize().unwrap_err();
+        assert_eq!(err, LexError::UnterminatedString { line: 1, col: 3 });
+    }
+
+    #[test]
+    fn unterminated_string_at_newline() {
+        let err = Tokenizer::new("O \"abc\n\"").tokenize().unwrap_err();
+        assert_eq!(err, LexError::UnterminatedString { line: 1, col: 3 });
+    }
+
+    #[test]
+    fn backslash_at_eof_is_unterminated() {
+        let err = Tokenizer::new("\"abc\\").tokenize().unwrap_err();
+        assert_eq!(err, LexError::UnterminatedString { line: 1, col: 1 });
+    }
+
+    #[test]
+    fn invalid_escape_is_error() {
+        let err = Tokenizer::new(r#""a\qb""#).tokenize().unwrap_err();
+        assert_eq!(
+            err,
+            LexError::InvalidEscape {
+                ch: 'q',
+                line: 1,
+                col: 3,
+            }
+        );
+    }
+
+    #[test]
+    fn nul_escape_is_rejected() {
+        let err = Tokenizer::new(r#""a\0""#).tokenize().unwrap_err();
+        assert!(matches!(err, LexError::InvalidEscape { ch: '0', .. }));
     }
 
     #[test]

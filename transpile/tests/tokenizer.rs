@@ -45,3 +45,13 @@ fn while_loop_fixture_tokenizes() {
     assert!(kinds.contains(&TokenKind::Plus));
     assert_eq!(kinds.last(), Some(&TokenKind::Eof));
 }
+
+#[test]
+fn strings_fixture_tokenizes() {
+    let kinds = tokenize(&load_fixture("strings.h1"));
+    assert!(kinds.contains(&TokenKind::Str("こんにちは".into())));
+    assert!(kinds.contains(&TokenKind::Str("tab:\t\"quoted\" ??=".into())));
+    assert!(kinds.contains(&TokenKind::TypeChar('s')));
+    assert!(kinds.contains(&TokenKind::EqEq));
+    assert_eq!(kinds.last(), Some(&TokenKind::Eof));
+}

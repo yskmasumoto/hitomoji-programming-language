@@ -1,0 +1,21 @@
+F g:s (n:s) {
+  R "Hello, " + n + "!"
+}
+
+F m:v () {
+  O "こんにちは"
+  O "tab:\t\"quoted\" ??="
+  a:s = "foo"
+  b:s = a + "bar"
+  O b
+  O g("H1")
+  O b == "foobar"
+  O a == "bar"
+  I (a == "foo") {
+    O "match"
+  } E {
+    O "no match"
+  }
+  G l:s
+  O "[" + l + "]"
+}

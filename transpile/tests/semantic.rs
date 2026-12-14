@@ -38,3 +38,8 @@ fn invalid_undefined_var_fixture_fails() {
     let err = analyze(&load_fixture("invalid_undefined_var.h1")).unwrap_err();
     assert!(matches!(err, SemanticError::UndefinedVariable { .. }));
 }
+
+#[test]
+fn strings_fixture_passes_semantic() {
+    assert!(analyze(&load_fixture("strings.h1")).is_ok());
+}
