@@ -59,3 +59,14 @@ fn while_loop_fixture_parses() {
     assert!(matches!(m.body[1], Stmt::VarDecl { .. }));
     assert!(matches!(m.body[2], Stmt::While { .. }));
 }
+
+#[test]
+fn strings_fixture_parses() {
+    let p = parse(&load_fixture("strings.h1"));
+    assert_eq!(p.functions.len(), 2);
+    let g = &p.functions[0];
+    assert_eq!(g.return_type, TypeRef::Str);
+    assert_eq!(g.params[0].ty, TypeRef::Str);
+    let m = &p.functions[1];
+    assert!(m.body.iter().any(|s| matches!(s, Stmt::Get { ty: TypeRef::Str, .. })));
+}

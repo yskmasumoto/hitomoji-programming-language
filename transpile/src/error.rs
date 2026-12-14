@@ -14,6 +14,12 @@ pub enum LexError {
         line: usize,
         col: usize,
     },
+
+    #[error("unterminated string literal starting at {line}:{col}")]
+    UnterminatedString { line: usize, col: usize },
+
+    #[error("invalid escape sequence '\\{ch}' at {line}:{col}")]
+    InvalidEscape { ch: char, line: usize, col: usize },
 }
 
 #[derive(Debug, Error, PartialEq)]
@@ -84,6 +90,13 @@ pub enum SemanticError {
 
     #[error("unknown binary operator '{op}'")]
     UnknownOperator { op: String },
+
+    #[error("operand types of '{op}' do not match: {lhs} and {rhs}")]
+    OperandTypeMismatch {
+        op: String,
+        lhs: String,
+        rhs: String,
+    },
 
     #[error("cannot cast {from} to {to}")]
     InvalidCast { from: String, to: String },

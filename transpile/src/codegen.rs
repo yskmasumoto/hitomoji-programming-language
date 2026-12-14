@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use crate::ast::{BinOp, Expr, Function, Param, Program, Stmt, TypeRef};
@@ -13,6 +14,15 @@ struct FunctionSig {
     return_type: TypeRef,
 }
 
+/// 生成 C が必要とするランタイム機能。本体を吐きながら記録し、最後にヘッダ部を組み立てる。
+/// 文字列を使わないプログラムの出力を一切変えないため、必要なものだけを出力する。
+#[derive(Default)]
+struct RuntimeNeeds {
+    strcmp: Cell<bool>,
+    concat: Cell<bool>,
+    read_line: Cell<bool>,
+}
+
 struct Emitter {
     out: String,
     indent: usize,
@@ -20,7 +30,48 @@ struct Emitter {
     scopes: Vec<HashMap<String, TypeRef>>,
     /// `int main(void)` 本体を吐いている間は `R` (Stmt::Return(None)) を `return 0;` に置き換える
     in_main: bool,
+    needs: RuntimeNeeds,
 }
+
+const H1_OOM_HELPER: &str = r#"static void h1_oom(void) {
+    fputs("h1: out of memory\n", stderr);
+    exit(1);
+}
+"#;
+
+const H1_CONCAT_HELPER: &str = r#"static const char* h1_concat(const char* a, const char* b) {
+    size_t la = strlen(a);
+    size_t lb = strlen(b);
+    if (lb > SIZE_MAX - la - 1) h1_oom();
+    char* r = (char*)malloc(la + lb + 1);
+    if (r == NULL) h1_oom();
+    memcpy(r, a, la);
+    memcpy(r + la, b, lb + 1);
+    return r;
+}
+"#;
+
+const H1_READ_LINE_HELPER: &str = r#"static const char* h1_read_line(void) {
+    size_t cap = 64;
+    size_t len = 0;
+    char* buf = (char*)malloc(cap);
+    if (buf == NULL) h1_oom();
+    int c;
+    while ((c = getc(stdin)) != EOF && c != '\n') {
+        if (len + 1 >= cap) {
+            if (cap > SIZE_MAX / 2) h1_oom();
+            cap *= 2;
+            char* nb = (char*)realloc(buf, cap);
+            if (nb == NULL) h1_oom();
+            buf = nb;
+        }
+        buf[len++] = (char)c;
+    }
+    if (len > 0 && buf[len - 1] == '\r') len--;
+    buf[len] = '\0';
+    return buf;
+}
+"#;
 
 impl Emitter {
     fn new(program: &Program) -> Self {
@@ -39,17 +90,49 @@ impl Emitter {
             functions,
             scopes: Vec::new(),
             in_main: false,
+            needs: RuntimeNeeds::default(),
         }
     }
 
     // ---- top level ---------------------------------------------------
 
     fn emit_program(&mut self, p: &Program) {
+        // 本体を先に生成し、その過程で判明したランタイム依存からヘッダ部を組み立てる
+        self.emit_body(p);
+        let body = std::mem::take(&mut self.out);
+        self.emit_prelude();
+        self.out.push_str(&body);
+    }
+
+    fn emit_prelude(&mut self) {
+        let concat = self.needs.concat.get();
+        let read_line = self.needs.read_line.get();
+        let heap = concat || read_line;
+        let string_h = concat || self.needs.strcmp.get();
+
         self.writeln("#include <stdio.h>");
         self.writeln("#include <stdint.h>");
         self.writeln("#include <stdbool.h>");
+        if heap {
+            self.writeln("#include <stdlib.h>");
+        }
+        if string_h {
+            self.writeln("#include <string.h>");
+        }
         self.writeln("");
 
+        if heap {
+            self.writeln(H1_OOM_HELPER);
+        }
+        if concat {
+            self.writeln(H1_CONCAT_HELPER);
+        }
+        if read_line {
+            self.writeln(H1_READ_LINE_HELPER);
+        }
+    }
+
+    fn emit_body(&mut self, p: &Program) {
         // ユーザ関数の前方宣言（相互再帰対応）。m はスキップ（main として後で吐く）。
         let user_fns: Vec<&Function> = p.functions.iter().filter(|f| f.name != "m").collect();
         if !user_fns.is_empty() {
@@ -114,6 +197,8 @@ impl Emitter {
                 let c = c_type(*ty);
                 let line = match init {
                     Some(expr) => format!("{c} {name} = {};", self.emit_expr(expr)),
+                    // 未初期化のポインタを printf/strcmp に渡すと即 UB なので空文字列で初期化
+                    None if *ty == TypeRef::Str => format!("{c} {name} = \"\";"),
                     None => format!("{c} {name};"),
                 };
                 self.writeln_indent(&line);
@@ -141,6 +226,12 @@ impl Emitter {
             }
 
             Stmt::Get { ty, name } => {
+                if *ty == TypeRef::Str {
+                    self.needs.read_line.set(true);
+                    self.writeln_indent(&format!("{} {name} = h1_read_line();", c_type(*ty)));
+                    self.declare_var(name, *ty);
+                    return;
+                }
                 self.writeln_indent(&format!("{} {name};", c_type(*ty)));
                 match ty {
                     TypeRef::Int => {
@@ -152,11 +243,11 @@ impl Emitter {
                     TypeRef::Float => {
                         self.writeln_indent(&format!("scanf(\"%lf\", &{name});"));
                     }
-                    TypeRef::Bool | TypeRef::Str | TypeRef::Void => {
-                        // セマンティック側で許可されている型は i/f のみを想定
-                        // それ以外は明示エラー
+                    TypeRef::Str => unreachable!("handled above"),
+                    TypeRef::Bool | TypeRef::Void => {
+                        // 入力に対応しているのは i/f/s のみ。それ以外は明示エラー
                         self.writeln_indent(&format!(
-                            "#error \"G is only supported for 'i' and 'f' types (got {ty})\""
+                            "#error \"G is only supported for 'i', 'f' and 's' types (got {ty})\""
                         ));
                     }
                 }
@@ -225,7 +316,21 @@ impl Emitter {
         match expr {
             Expr::Int(v) => format!("INT64_C({v})"),
             Expr::Float(v) => format_float_literal(*v),
+            Expr::Str(s) => escape_c_string(s),
             Expr::Ident(name) => name.clone(),
+            // semantic 通過後なので、片側が s なら両側 s。左辺だけ見れば足りる。
+            Expr::Binary { op: BinOp::Eq, lhs, rhs } if self.infer_type(lhs) == TypeRef::Str => {
+                self.needs.strcmp.set(true);
+                format!(
+                    "(strcmp({}, {}) == 0)",
+                    self.emit_expr(lhs),
+                    self.emit_expr(rhs)
+                )
+            }
+            Expr::Binary { op: BinOp::Add, lhs, rhs } if self.infer_type(lhs) == TypeRef::Str => {
+                self.needs.concat.set(true);
+                format!("h1_concat({}, {})", self.emit_expr(lhs), self.emit_expr(rhs))
+            }
             Expr::Binary { op, lhs, rhs } => {
                 format!(
                     "({} {} {})",
@@ -250,6 +355,7 @@ impl Emitter {
         match expr {
             Expr::Int(_) => TypeRef::Int,
             Expr::Float(_) => TypeRef::Float,
+            Expr::Str(_) => TypeRef::Str,
             Expr::Ident(name) => self
                 .lookup(name)
                 .expect("variable type must exist after semantic analysis"),
@@ -259,7 +365,9 @@ impl Emitter {
                 } else {
                     let lt = self.infer_type(lhs);
                     let rt = self.infer_type(rhs);
-                    if lt == TypeRef::Float || rt == TypeRef::Float {
+                    if lt == TypeRef::Str {
+                        TypeRef::Str
+                    } else if lt == TypeRef::Float || rt == TypeRef::Float {
                         TypeRef::Float
                     } else {
                         TypeRef::Int
@@ -352,6 +460,30 @@ fn c_binop(op: BinOp) -> &'static str {
         BinOp::Gt => ">",
         BinOp::Eq => "==",
     }
+}
+
+/// Rust 文字列を C の文字列リテラルに変換する。
+/// - `\\` `"` と主要な制御文字は記号エスケープ
+/// - `?` はトライグラフ (`??=` 等) 回避のため `\?`
+/// - それ以外の非印字 ASCII と非 ASCII バイトは 3 桁 8 進 (`\ooo`)。
+///   8 進エスケープは最大 3 桁で終わるため、後続の数字と結合しない。
+fn escape_c_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for &b in s.as_bytes() {
+        match b {
+            b'\\' => out.push_str("\\\\"),
+            b'"' => out.push_str("\\\""),
+            b'\n' => out.push_str("\\n"),
+            b'\t' => out.push_str("\\t"),
+            b'\r' => out.push_str("\\r"),
+            b'?' => out.push_str("\\?"),
+            0x20..=0x7e => out.push(b as char),
+            _ => out.push_str(&format!("\\{b:03o}")),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Float リテラルを必ず小数点込みで表示する（"5" は int リテラルとみなされうるため）。
@@ -457,6 +589,71 @@ mod tests {
     fn while_loop_emits() {
         let out = to_c("F m:v () { i:i = 0\n W (i < 3) { O i\n i = i + 1\n }\n }\n");
         assert!(out.contains("while ("));
+    }
+
+    #[test]
+    fn escape_c_string_basic() {
+        assert_eq!(escape_c_string("hi"), r#""hi""#);
+        assert_eq!(escape_c_string(""), r#""""#);
+        assert_eq!(escape_c_string("a\"b\\c"), r#""a\"b\\c""#);
+        assert_eq!(escape_c_string("a\nb\tc\rd"), r#""a\nb\tc\rd""#);
+    }
+
+    #[test]
+    fn escape_c_string_trigraph_and_utf8() {
+        assert_eq!(escape_c_string("??="), r#""\?\?=""#);
+        // "あ" = E3 81 82
+        assert_eq!(escape_c_string("あ1"), r#""\343\201\2021""#);
+    }
+
+    #[test]
+    fn string_literal_output() {
+        let out = to_c("O \"hi\"\n");
+        assert!(out.contains(r#"printf("%s\n", "hi");"#));
+    }
+
+    #[test]
+    fn string_var_decl_without_init_is_empty() {
+        let out = to_c("s:s\nO s\n");
+        assert!(out.contains(r#"const char* s = "";"#));
+    }
+
+    #[test]
+    fn string_equality_uses_strcmp() {
+        let out = to_c("s:s = \"a\"\nO s == \"a\"\n");
+        assert!(out.contains(r#"(strcmp(s, "a") == 0)"#));
+        assert!(out.contains("#include <string.h>"));
+        // strcmp だけならヒープヘルパは不要
+        assert!(!out.contains("#include <stdlib.h>"));
+        assert!(!out.contains("h1_concat"));
+    }
+
+    #[test]
+    fn string_concat_uses_helper() {
+        let out = to_c("O \"a\" + \"b\" + \"c\"\n");
+        assert!(out.contains(r#"h1_concat(h1_concat("a", "b"), "c")"#));
+        assert!(out.contains("static const char* h1_concat("));
+        assert!(out.contains("static void h1_oom(void)"));
+        assert!(out.contains("#include <stdlib.h>"));
+        assert!(out.contains("#include <string.h>"));
+        assert!(!out.contains("h1_read_line"));
+    }
+
+    #[test]
+    fn get_string_uses_read_line() {
+        let out = to_c("F m:v () { G n:s\n O n\n }\n");
+        assert!(out.contains("const char* n = h1_read_line();"));
+        assert!(out.contains("static const char* h1_read_line(void)"));
+        assert!(!out.contains("#error"));
+        assert!(!out.contains("#include <string.h>"));
+    }
+
+    #[test]
+    fn no_string_runtime_without_strings() {
+        let out = to_c("v:i = 5\nO v + 1\nO v == 5\n");
+        assert!(!out.contains("#include <stdlib.h>"));
+        assert!(!out.contains("#include <string.h>"));
+        assert!(!out.contains("h1_"));
     }
 
     #[test]

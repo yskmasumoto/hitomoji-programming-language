@@ -236,6 +236,10 @@ impl Parser {
                 self.advance();
                 Ok(Expr::Float(v))
             }
+            TokenKind::Str(s) => {
+                self.advance();
+                Ok(Expr::Str(s))
+            }
             TokenKind::Ident(c) => {
                 self.advance();
                 let name = c.to_string();
@@ -551,6 +555,52 @@ mod tests {
             rhs: Box::new(Expr::Ident("b".into())),
         };
         assert_eq!(p.statements, vec![Stmt::Output(expected)]);
+    }
+
+    #[test]
+    fn string_literal_output() {
+        let p = parse_src("O \"hi\"\n");
+        assert_eq!(p.statements, vec![Stmt::Output(Expr::Str("hi".into()))]);
+    }
+
+    #[test]
+    fn string_var_declaration() {
+        let p = parse_src("v:s = \"x\"\n");
+        assert_eq!(
+            p.statements,
+            vec![Stmt::VarDecl {
+                ty: TypeRef::Str,
+                name: "v".into(),
+                init: Some(Expr::Str("x".into())),
+            }]
+        );
+    }
+
+    #[test]
+    fn string_concat_is_left_associative() {
+        let p = parse_src("O \"a\" + \"b\" + \"c\"\n");
+        let expected = Expr::Binary {
+            op: BinOp::Add,
+            lhs: Box::new(Expr::Binary {
+                op: BinOp::Add,
+                lhs: Box::new(Expr::Str("a".into())),
+                rhs: Box::new(Expr::Str("b".into())),
+            }),
+            rhs: Box::new(Expr::Str("c".into())),
+        };
+        assert_eq!(p.statements, vec![Stmt::Output(expected)]);
+    }
+
+    #[test]
+    fn string_as_call_argument() {
+        let p = parse_src("g(\"a\", 1)\n");
+        assert_eq!(
+            p.statements,
+            vec![Stmt::ExprStmt(Expr::Call {
+                name: "g".into(),
+                args: vec![Expr::Str("a".into()), Expr::Int(1)],
+            })]
+        );
     }
 
     #[test]

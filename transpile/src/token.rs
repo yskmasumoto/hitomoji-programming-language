@@ -7,6 +7,7 @@ pub enum TokenKind {
     TypeChar(char),    // i s f b v
     Int(i64),
     Float(f64),
+    Str(String), // エスケープ解決済みの文字列リテラル
 
     Plus,
     Minus,
@@ -36,6 +37,7 @@ impl fmt::Display for TokenKind {
             TokenKind::TypeChar(c) => write!(f, "TYPE({c})"),
             TokenKind::Int(v) => write!(f, "INT({v})"),
             TokenKind::Float(v) => write!(f, "FLOAT({v})"),
+            TokenKind::Str(s) => write!(f, "STR({s:?})"),
             TokenKind::Plus => write!(f, "+"),
             TokenKind::Minus => write!(f, "-"),
             TokenKind::Star => write!(f, "*"),

@@ -150,6 +150,56 @@ fn boolean_comparison_output() {
 }
 
 #[test]
+fn strings_fixture_runs() {
+    let Some(out) = compile_and_run(&load_fixture("strings.h1"), "line in\n") else {
+        eprintln!("skipping: cc not available");
+        return;
+    };
+    assert_eq!(
+        out,
+        "こんにちは\n\
+         tab:\t\"quoted\" ??=\n\
+         foobar\n\
+         Hello, H1!\n\
+         true\n\
+         false\n\
+         match\n\
+         [line in]\n"
+    );
+}
+
+#[test]
+fn get_string_at_eof_is_empty() {
+    let Some(out) = compile_and_run(&load_fixture("strings.h1"), "") else {
+        eprintln!("skipping: cc not available");
+        return;
+    };
+    assert!(out.ends_with("match\n[]\n"), "got: {out:?}");
+}
+
+#[test]
+fn get_string_strips_crlf_and_reads_long_lines() {
+    let long = "x".repeat(5000);
+    let src = "F m:v () {\n  G a:s\n  G b:s\n  O a\n  O b == \"\"\n}\n";
+    let Some(out) = compile_and_run(src, &format!("{long}\r\n")) else {
+        eprintln!("skipping: cc not available");
+        return;
+    };
+    // 64 バイト初期バッファを超える行も欠けずに読め、\r\n は除去される。2 行目は EOF → 空文字列
+    assert_eq!(out, format!("{long}\ntrue\n"));
+}
+
+#[test]
+fn uninitialized_string_prints_empty() {
+    let src = "s:s\nO s\nO s + \"x\"\n";
+    let Some(out) = compile_and_run(src, "") else {
+        eprintln!("skipping: cc not available");
+        return;
+    };
+    assert_eq!(out, "\nx\n");
+}
+
+#[test]
 fn arithmetic_precedence() {
     let src = "O 1 + 2 * 3\nO (1 + 2) * 3\n";
     let Some(out) = compile_and_run(src, "") else {
