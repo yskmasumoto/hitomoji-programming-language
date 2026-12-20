@@ -177,7 +177,8 @@ F m:v () {
 | `s` (String) 型 + リテラル    | ✅ 連結・比較・入力含む      |
 | `G n:b`                       | 🚫 codegen で `#error`       |
 | エラー位置情報の伝搬          | ✅ 全フェーズ (`... at 行:列`) |
-| **テスト**                    | **151 件 (ユニット + 統合)** |
+| エラー時のソース該当行表示    | ✅ rustc 風 (行 + `^`、端末では赤) |
+| **テスト**                    | **162 件 (ユニット + 統合)** |
 
 ### Rust 実装の構成 (`transpile/`)
 
@@ -186,6 +187,7 @@ src/
 ├── lib.rs        モジュール公開
 ├── main.rs       CLI エントリ (subcommand)
 ├── error.rs      LexError / ParseError / SemanticError (thiserror)
+├── diagnostic.rs CompileError + ソース行付きエラー表示
 ├── token.rs      Token, TokenKind, Span
 ├── tokenizer.rs  字句解析
 ├── ast.rs        AST (kind enum + span を持つ struct)
@@ -198,6 +200,7 @@ tests/
 ├── parser.rs              統合テスト (構文)
 ├── semantic.rs            統合テスト (意味)
 ├── codegen.rs             生成 C を cc でコンパイル＋実行＋出力比較
+├── cli.rs                 h1c バイナリのエラー表示
 └── fixtures/*.h1          テスト用 H1 ソース
 ```
 
@@ -212,6 +215,18 @@ h1c check <file.h1>             トークン列、AST、意味解析結果を表
 h1c emit  <file.h1>             生成された C ソースを stdout に出力
 h1c build <file.h1> [-o name]   C を生成し $CC でコンパイル (デフォルト: cc, 出力: a.out)
 ```
+
+ソースに誤りがあると、該当行を示して終了コード 1 で終わります:
+
+```
+error: variable 'm' is not declared
+ --> tests/fixtures/invalid_undefined_var.h1:1:3
+  |
+1 | O m
+  |   ^
+```
+
+端末に出力するときは `error: ...` の行と `^` が赤字になります。リダイレクト時や環境変数 `NO_COLOR` を設定したときは色なしです。
 
 C コンパイラの切替は環境変数で:
 
@@ -243,7 +258,8 @@ cargo clippy --all-targets -- -D warnings
 - **数値リテラル**: 字句解析時点で `Int(i64)` と `Float(f64)` を分離
 - **エラー**: フェーズ別に `thiserror` で階層化、`?` 連結
 - **型推論**: codegen でも軽量な再推論を行う。AST に型注釈を載せる大規模 refactor を避けた割り切り
-- **位置情報**: `Expr` / `Stmt` は `{ kind, span }` の struct。span はエラーを 1 点で示すのに最適な位置 (二項演算は演算子、呼び出しは関数名、文は先頭トークン) で、規約は `ast.rs` 冒頭に記載。`SemanticError` は `{ kind: SemanticErrorKind, span }`
+- **位置情報**: `Expr` / `Stmt` は `{ kind, span }` の struct。span はエラーを 1 点で示すのに最適な位置 (二項演算は演算子、呼び出しは関数名、文は先頭トークン) で、規約は `ast.rs` 冒頭に記載。`LexError` / `ParseError` / `SemanticError` はすべて `{ kind, span }`。列は文字 (Unicode スカラー値) 単位で数える
+- **エラー表示**: CLI はフロントエンドのエラーを `CompileError` にまとめ、該当行と `^` を rustc 風に表示する。キャレットはタブをそのまま残し、全角文字を 2 桁として揃える (外部依存なしの簡易判定)
 - **main 包み**: `m:v` が無い場合は合成 main、ある場合は m が main。bare `R` は main 内では `return 0;` に変換
 - **前方宣言**: 全ユーザ関数の prototype を main より前に出力 → 相互再帰対応
 - **文字列ランタイム**: `h1_concat` / `h1_read_line` は使われた場合だけ `static` 関数として生成 C に埋め込む。`<stdlib.h>` / `<string.h>` も必要な時だけ include するため、文字列を使わないプログラムの出力は変わらない
@@ -256,4 +272,4 @@ cargo clippy --all-targets -- -D warnings
 - [x] `s` (String) 型 + 文字列リテラルのサポート
 - [x] semantic エラーへの位置情報伝搬
 - [ ] `build` への最適化フラグ (`-O2` 等) と debug シンボル切替
-- [ ] エラー時のソース該当行表示
+- [x] エラー時のソース該当行表示
