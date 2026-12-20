@@ -171,8 +171,8 @@ F m:v () {
 | Codegen → C                   | ✅ 完成                      |
 | `s` (String) 型 + リテラル    | ✅ 連結・比較・入力含む      |
 | `G n:b`                       | 🚫 codegen で `#error`       |
-| エラー位置情報の伝搬          | tokenizer/parser のみ        |
-| **テスト**                    | **131 件 (ユニット + 統合)** |
+| エラー位置情報の伝搬          | ✅ 全フェーズ (`... at 行:列`) |
+| **テスト**                    | **151 件 (ユニット + 統合)** |
 
 ### Rust 実装の構成 (`transpile/`)
 
@@ -183,7 +183,7 @@ src/
 ├── error.rs      LexError / ParseError / SemanticError (thiserror)
 ├── token.rs      Token, TokenKind, Span
 ├── tokenizer.rs  字句解析
-├── ast.rs        AST (enum + struct)
+├── ast.rs        AST (kind enum + span を持つ struct)
 ├── parser.rs     再帰下降 + Pratt 式パーサ
 ├── semantic.rs   スコープスタック + 型推論
 └── codegen.rs    C コード生成
@@ -238,6 +238,7 @@ cargo clippy --all-targets -- -D warnings
 - **数値リテラル**: 字句解析時点で `Int(i64)` と `Float(f64)` を分離
 - **エラー**: フェーズ別に `thiserror` で階層化、`?` 連結
 - **型推論**: codegen でも軽量な再推論を行う。AST に型注釈を載せる大規模 refactor を避けた割り切り
+- **位置情報**: `Expr` / `Stmt` は `{ kind, span }` の struct。span はエラーを 1 点で示すのに最適な位置 (二項演算は演算子、呼び出しは関数名、文は先頭トークン) で、規約は `ast.rs` 冒頭に記載。`SemanticError` は `{ kind: SemanticErrorKind, span }`
 - **main 包み**: `m:v` が無い場合は合成 main、ある場合は m が main。bare `R` は main 内では `return 0;` に変換
 - **前方宣言**: 全ユーザ関数の prototype を main より前に出力 → 相互再帰対応
 - **文字列ランタイム**: `h1_concat` / `h1_read_line` は使われた場合だけ `static` 関数として生成 C に埋め込む。`<stdlib.h>` / `<string.h>` も必要な時だけ include するため、文字列を使わないプログラムの出力は変わらない
@@ -248,6 +249,6 @@ cargo clippy --all-targets -- -D warnings
 ## ロードマップ
 
 - [x] `s` (String) 型 + 文字列リテラルのサポート
-- [ ] semantic エラーへの位置情報伝搬
+- [x] semantic エラーへの位置情報伝搬
 - [ ] `build` への最適化フラグ (`-O2` 等) と debug シンボル切替
 - [ ] エラー時のソース該当行表示

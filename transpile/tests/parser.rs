@@ -1,4 +1,4 @@
-use h1c::ast::{Stmt, TypeRef};
+use h1c::ast::{StmtKind, TypeRef};
 use h1c::parser::Parser;
 use h1c::tokenizer::Tokenizer;
 
@@ -19,12 +19,12 @@ fn hello_fixture_parses() {
     let var_decls = p
         .statements
         .iter()
-        .filter(|s| matches!(s, Stmt::VarDecl { .. }))
+        .filter(|s| matches!(s.kind, StmtKind::VarDecl { .. }))
         .count();
     let outputs = p
         .statements
         .iter()
-        .filter(|s| matches!(s, Stmt::Output(_)))
+        .filter(|s| matches!(s.kind, StmtKind::Output(_)))
         .count();
     assert_eq!(var_decls, 2);
     assert_eq!(outputs, 2);
@@ -55,9 +55,9 @@ fn while_loop_fixture_parses() {
     let m = &p.functions[0];
     assert_eq!(m.name, "m");
     assert_eq!(m.body.len(), 3);
-    assert!(matches!(m.body[0], Stmt::Get { .. }));
-    assert!(matches!(m.body[1], Stmt::VarDecl { .. }));
-    assert!(matches!(m.body[2], Stmt::While { .. }));
+    assert!(matches!(m.body[0].kind, StmtKind::Get { .. }));
+    assert!(matches!(m.body[1].kind, StmtKind::VarDecl { .. }));
+    assert!(matches!(m.body[2].kind, StmtKind::While { .. }));
 }
 
 #[test]
@@ -68,5 +68,5 @@ fn strings_fixture_parses() {
     assert_eq!(g.return_type, TypeRef::Str);
     assert_eq!(g.params[0].ty, TypeRef::Str);
     let m = &p.functions[1];
-    assert!(m.body.iter().any(|s| matches!(s, Stmt::Get { ty: TypeRef::Str, .. })));
+    assert!(m.body.iter().any(|s| matches!(s.kind, StmtKind::Get { ty: TypeRef::Str, .. })));
 }

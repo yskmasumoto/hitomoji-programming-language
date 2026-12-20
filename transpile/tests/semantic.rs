@@ -1,4 +1,4 @@
-use h1c::error::SemanticError;
+use h1c::error::{SemanticError, SemanticErrorKind};
 use h1c::parser::Parser;
 use h1c::semantic::SemanticAnalyzer;
 use h1c::tokenizer::Tokenizer;
@@ -30,16 +30,28 @@ fn while_loop_fixture_passes_semantic() {
 #[test]
 fn invalid_type_mismatch_fixture_fails() {
     let err = analyze(&load_fixture("invalid_type_mismatch.h1")).unwrap_err();
-    assert!(matches!(err, SemanticError::AssignTypeMismatch { .. }));
+    assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
 }
 
 #[test]
 fn invalid_undefined_var_fixture_fails() {
     let err = analyze(&load_fixture("invalid_undefined_var.h1")).unwrap_err();
-    assert!(matches!(err, SemanticError::UndefinedVariable { .. }));
+    assert!(matches!(err.kind, SemanticErrorKind::UndefinedVariable { .. }));
 }
 
 #[test]
 fn strings_fixture_passes_semantic() {
     assert!(analyze(&load_fixture("strings.h1")).is_ok());
+}
+
+#[test]
+fn invalid_fixtures_report_position() {
+    // v:b = 5 → 値 `5` の位置
+    let err = analyze(&load_fixture("invalid_type_mismatch.h1")).unwrap_err();
+    assert_eq!((err.span.line, err.span.col), (1, 7));
+    assert!(err.to_string().ends_with(" at 1:7"), "{err}");
+    // O m → `m` の位置
+    let err = analyze(&load_fixture("invalid_undefined_var.h1")).unwrap_err();
+    assert!(matches!(err.kind, SemanticErrorKind::UndefinedVariable { .. }));
+    assert_eq!((err.span.line, err.span.col), (1, 3));
 }

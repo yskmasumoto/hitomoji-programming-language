@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use crate::ast::{BinOp, Expr, Function, Program, Stmt, TypeRef};
-use crate::error::SemanticError;
+use crate::ast::{BinOp, Expr, ExprKind, Function, Program, Span, Stmt, StmtKind, TypeRef};
+use crate::error::{SemanticError, SemanticErrorKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FunctionSig {
@@ -12,6 +12,10 @@ struct FunctionSig {
 #[derive(Default)]
 pub struct SemanticAnalyzer {
     functions: HashMap<String, FunctionSig>,
+}
+
+fn err(kind: SemanticErrorKind, span: Span) -> SemanticError {
+    SemanticError::new(kind, span)
 }
 
 /// 入れ子スコープをスタックで管理する単純な実装。
@@ -30,15 +34,18 @@ impl ScopeStack {
         self.scopes.pop();
     }
 
-    fn declare(&mut self, name: &str, ty: TypeRef) -> Result<(), SemanticError> {
+    fn declare(&mut self, name: &str, ty: TypeRef, span: Span) -> Result<(), SemanticError> {
         let top = self
             .scopes
             .last_mut()
             .expect("declare called with empty scope stack");
         if top.contains_key(name) {
-            return Err(SemanticError::DuplicateVariable {
-                name: name.to_string(),
-            });
+            return Err(err(
+                SemanticErrorKind::DuplicateVariable {
+                    name: name.to_string(),
+                },
+                span,
+            ));
         }
         top.insert(name.to_string(), ty);
         Ok(())
@@ -83,9 +90,12 @@ impl SemanticAnalyzer {
 
     fn declare_function(&mut self, fn_def: &Function) -> Result<(), SemanticError> {
         if self.functions.contains_key(&fn_def.name) {
-            return Err(SemanticError::DuplicateFunction {
-                name: fn_def.name.clone(),
-            });
+            return Err(err(
+                SemanticErrorKind::DuplicateFunction {
+                    name: fn_def.name.clone(),
+                },
+                fn_def.span,
+            ));
         }
         let params = fn_def.params.iter().map(|p| p.ty).collect();
         self.functions.insert(
@@ -107,7 +117,7 @@ impl SemanticAnalyzer {
         let mut scope = ScopeStack::default();
         scope.enter();
         for p in &fn_def.params {
-            scope.declare(&p.name, p.ty)?;
+            scope.declare(&p.name, p.ty, p.span)?;
         }
         // 関数本体はパラメータと同じスコープに置く（パラメータと同名のローカルは重複エラー）
         for stmt in &fn_def.body {
@@ -138,9 +148,12 @@ impl SemanticAnalyzer {
     fn check_bool_cond(&self, cond: &Expr, scope: &ScopeStack) -> Result<(), SemanticError> {
         let ct = self.infer_type(cond, scope)?;
         if ct != TypeRef::Bool {
-            return Err(SemanticError::NonBooleanCondition {
-                got: ct.to_string(),
-            });
+            return Err(err(
+                SemanticErrorKind::NonBooleanCondition {
+                    got: ct.to_string(),
+                },
+                cond.span,
+            ));
         }
         Ok(())
     }
@@ -151,76 +164,93 @@ impl SemanticAnalyzer {
         scope: &mut ScopeStack,
         current_fn: Option<&FunctionSig>,
     ) -> Result<(), SemanticError> {
-        match stmt {
-            Stmt::VarDecl { ty, name, init } => {
+        match &stmt.kind {
+            StmtKind::VarDecl { ty, name, init } => {
                 if let Some(expr) = init {
                     let value_type = self.infer_type(expr, scope)?;
                     if !is_assignable(expr, value_type, *ty) {
-                        return Err(SemanticError::AssignTypeMismatch {
-                            name: name.clone(),
-                            value_type: value_type.to_string(),
-                            target_type: ty.to_string(),
-                        });
+                        return Err(err(
+                            SemanticErrorKind::AssignTypeMismatch {
+                                name: name.clone(),
+                                value_type: value_type.to_string(),
+                                target_type: ty.to_string(),
+                            },
+                            expr.span,
+                        ));
                     }
                 }
-                scope.declare(name, *ty)?;
-                Ok(())
+                scope.declare(name, *ty, stmt.span)
             }
 
-            Stmt::Assign { name, value } => {
+            StmtKind::Assign { name, value } => {
                 let target = scope.lookup(name).ok_or_else(|| {
-                    SemanticError::UndefinedVariable {
-                        name: name.clone(),
-                    }
+                    err(
+                        SemanticErrorKind::UndefinedVariable { name: name.clone() },
+                        stmt.span,
+                    )
                 })?;
                 let value_type = self.infer_type(value, scope)?;
                 if !is_assignable(value, value_type, target) {
-                    return Err(SemanticError::AssignTypeMismatch {
-                        name: name.clone(),
-                        value_type: value_type.to_string(),
-                        target_type: target.to_string(),
-                    });
+                    return Err(err(
+                        SemanticErrorKind::AssignTypeMismatch {
+                            name: name.clone(),
+                            value_type: value_type.to_string(),
+                            target_type: target.to_string(),
+                        },
+                        value.span,
+                    ));
                 }
                 Ok(())
             }
 
-            Stmt::Output(expr) => {
+            StmtKind::Output(expr) => {
                 let t = self.infer_type(expr, scope)?;
                 if t == TypeRef::Void {
-                    return Err(SemanticError::OutputVoid);
+                    return Err(err(SemanticErrorKind::OutputVoid, expr.span));
                 }
                 Ok(())
             }
 
-            Stmt::Get { ty, name } => {
+            StmtKind::Get { ty, name } => {
                 // G は宣言+入力。Void には読めない
                 if *ty == TypeRef::Void {
-                    return Err(SemanticError::UnknownType {
-                        name: "v (cannot read into void)".into(),
-                    });
+                    return Err(err(
+                        SemanticErrorKind::UnknownType {
+                            name: "v (cannot read into void)".into(),
+                        },
+                        stmt.span,
+                    ));
                 }
-                scope.declare(name, *ty)
+                scope.declare(name, *ty, stmt.span)
             }
 
-            Stmt::Return(value) => {
-                let fn_sig = current_fn.ok_or(SemanticError::ReturnOutsideFunction)?;
-                let (ok, got) = match value {
+            StmtKind::Return(value) => {
+                let fn_sig = current_fn
+                    .ok_or_else(|| err(SemanticErrorKind::ReturnOutsideFunction, stmt.span))?;
+                let (ok, got, span) = match value {
                     Some(expr) => {
                         let vt = self.infer_type(expr, scope)?;
-                        (is_assignable(expr, vt, fn_sig.return_type), vt)
+                        (is_assignable(expr, vt, fn_sig.return_type), vt, expr.span)
                     }
-                    None => (fn_sig.return_type == TypeRef::Void, TypeRef::Void),
+                    None => (
+                        fn_sig.return_type == TypeRef::Void,
+                        TypeRef::Void,
+                        stmt.span,
+                    ),
                 };
                 if !ok {
-                    return Err(SemanticError::ReturnTypeMismatch {
-                        expected: fn_sig.return_type.to_string(),
-                        got: got.to_string(),
-                    });
+                    return Err(err(
+                        SemanticErrorKind::ReturnTypeMismatch {
+                            expected: fn_sig.return_type.to_string(),
+                            got: got.to_string(),
+                        },
+                        span,
+                    ));
                 }
                 Ok(())
             }
 
-            Stmt::If {
+            StmtKind::If {
                 cond,
                 then_branch,
                 else_branch,
@@ -233,12 +263,12 @@ impl SemanticAnalyzer {
                 Ok(())
             }
 
-            Stmt::While { cond, body } => {
+            StmtKind::While { cond, body } => {
                 self.check_bool_cond(cond, scope)?;
                 self.analyze_block(body, scope, current_fn)
             }
 
-            Stmt::ExprStmt(expr) => {
+            StmtKind::ExprStmt(expr) => {
                 self.infer_type(expr, scope)?;
                 Ok(())
             }
@@ -246,17 +276,18 @@ impl SemanticAnalyzer {
     }
 
     fn infer_type(&self, expr: &Expr, scope: &ScopeStack) -> Result<TypeRef, SemanticError> {
-        match expr {
-            Expr::Int(_) => Ok(TypeRef::Int),
-            Expr::Float(_) => Ok(TypeRef::Float),
-            Expr::Str(_) => Ok(TypeRef::Str),
-            Expr::Ident(name) => scope.lookup(name).ok_or_else(|| {
-                SemanticError::UndefinedVariable {
-                    name: name.clone(),
-                }
+        match &expr.kind {
+            ExprKind::Int(_) => Ok(TypeRef::Int),
+            ExprKind::Float(_) => Ok(TypeRef::Float),
+            ExprKind::Str(_) => Ok(TypeRef::Str),
+            ExprKind::Ident(name) => scope.lookup(name).ok_or_else(|| {
+                err(
+                    SemanticErrorKind::UndefinedVariable { name: name.clone() },
+                    expr.span,
+                )
             }),
 
-            Expr::Binary { op, lhs, rhs } => {
+            ExprKind::Binary { op, lhs, rhs } => {
                 let lt = self.infer_type(lhs, scope)?;
                 let rt = self.infer_type(rhs, scope)?;
 
@@ -265,11 +296,14 @@ impl SemanticAnalyzer {
                     && (lt == TypeRef::Str || rt == TypeRef::Str)
                 {
                     if lt != rt {
-                        return Err(SemanticError::OperandTypeMismatch {
-                            op: op.to_string(),
-                            lhs: lt.to_string(),
-                            rhs: rt.to_string(),
-                        });
+                        return Err(err(
+                            SemanticErrorKind::OperandTypeMismatch {
+                                op: op.to_string(),
+                                lhs: lt.to_string(),
+                                rhs: rt.to_string(),
+                            },
+                            expr.span,
+                        ));
                     }
                     return Ok(if *op == BinOp::Add {
                         TypeRef::Str
@@ -278,70 +312,86 @@ impl SemanticAnalyzer {
                     });
                 }
 
-                if op.is_arithmetic() {
-                    assert_numeric(lt)?;
-                    assert_numeric(rt)?;
-                    Ok(if lt == TypeRef::Float || rt == TypeRef::Float {
+                if op.is_arithmetic() || op.is_comparison() {
+                    assert_numeric(lt, lhs.span)?;
+                    assert_numeric(rt, rhs.span)?;
+                    Ok(if op.is_comparison() {
+                        TypeRef::Bool
+                    } else if lt == TypeRef::Float || rt == TypeRef::Float {
                         TypeRef::Float
                     } else {
                         TypeRef::Int
                     })
-                } else if op.is_comparison() {
-                    assert_numeric(lt)?;
-                    assert_numeric(rt)?;
-                    Ok(TypeRef::Bool)
                 } else {
-                    Err(SemanticError::UnknownOperator { op: op.to_string() })
+                    Err(err(
+                        SemanticErrorKind::UnknownOperator { op: op.to_string() },
+                        expr.span,
+                    ))
                 }
             }
 
-            Expr::Call { name, args } => {
+            ExprKind::Call { name, args } => {
                 let sig = self
                     .functions
                     .get(name)
-                    .ok_or_else(|| SemanticError::UndefinedFunction {
-                        name: name.clone(),
+                    .ok_or_else(|| {
+                        err(
+                            SemanticErrorKind::UndefinedFunction { name: name.clone() },
+                            expr.span,
+                        )
                     })?
                     .clone();
                 if args.len() != sig.params.len() {
-                    return Err(SemanticError::ArgCountMismatch {
-                        name: name.clone(),
-                        expected: sig.params.len(),
-                        got: args.len(),
-                    });
+                    return Err(err(
+                        SemanticErrorKind::ArgCountMismatch {
+                            name: name.clone(),
+                            expected: sig.params.len(),
+                            got: args.len(),
+                        },
+                        expr.span,
+                    ));
                 }
                 for (arg, expected) in args.iter().zip(sig.params.iter()) {
                     let at = self.infer_type(arg, scope)?;
                     if !is_assignable(arg, at, *expected) {
-                        return Err(SemanticError::ArgTypeMismatch {
-                            name: name.clone(),
-                            expected: expected.to_string(),
-                            got: at.to_string(),
-                        });
+                        return Err(err(
+                            SemanticErrorKind::ArgTypeMismatch {
+                                name: name.clone(),
+                                expected: expected.to_string(),
+                                got: at.to_string(),
+                            },
+                            arg.span,
+                        ));
                     }
                 }
                 Ok(sig.return_type)
             }
 
-            Expr::Cast { value, ty } => {
+            ExprKind::Cast { value, ty } => {
                 let from = self.infer_type(value, scope)?;
                 if cast_allowed(from, *ty) {
                     Ok(*ty)
                 } else {
-                    Err(SemanticError::InvalidCast {
-                        from: from.to_string(),
-                        to: ty.to_string(),
-                    })
+                    Err(err(
+                        SemanticErrorKind::InvalidCast {
+                            from: from.to_string(),
+                            to: ty.to_string(),
+                        },
+                        expr.span,
+                    ))
                 }
             }
         }
     }
 }
 
-fn assert_numeric(t: TypeRef) -> Result<(), SemanticError> {
+fn assert_numeric(t: TypeRef, span: Span) -> Result<(), SemanticError> {
     match t {
         TypeRef::Int | TypeRef::Float => Ok(()),
-        _ => Err(SemanticError::ExpectedNumeric { got: t.to_string() }),
+        _ => Err(err(
+            SemanticErrorKind::ExpectedNumeric { got: t.to_string() },
+            span,
+        )),
     }
 }
 
@@ -361,7 +411,7 @@ fn is_assignable(expr: &Expr, value_type: TypeRef, target_type: TypeRef) -> bool
     }
     if value_type == TypeRef::Float
         && target_type == TypeRef::Int
-        && let Expr::Float(v) = expr
+        && let ExprKind::Float(v) = expr.kind
     {
         return v.fract() == 0.0;
     }
@@ -403,19 +453,19 @@ mod tests {
     #[test]
     fn undefined_variable() {
         let err = analyze("O v\n").unwrap_err();
-        assert!(matches!(err, SemanticError::UndefinedVariable { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::UndefinedVariable { .. }));
     }
 
     #[test]
     fn duplicate_var_in_same_scope() {
         let err = analyze("v:i = 1\nv:i = 2\n").unwrap_err();
-        assert!(matches!(err, SemanticError::DuplicateVariable { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::DuplicateVariable { .. }));
     }
 
     #[test]
     fn type_mismatch_on_assignment() {
         let err = analyze("v:b = 1\n").unwrap_err();
-        assert!(matches!(err, SemanticError::AssignTypeMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
     }
 
     #[test]
@@ -431,39 +481,39 @@ mod tests {
     #[test]
     fn float_literal_with_fraction_rejected_for_int() {
         let err = analyze("v:i = 5.5\n").unwrap_err();
-        assert!(matches!(err, SemanticError::AssignTypeMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
     }
 
     #[test]
     fn output_void_rejected() {
         let src = "F g:v () { R\n }\nO g()\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err, SemanticError::OutputVoid));
+        assert!(matches!(err.kind, SemanticErrorKind::OutputVoid));
     }
 
     #[test]
     fn return_outside_function() {
         let err = analyze("R 1\n").unwrap_err();
-        assert!(matches!(err, SemanticError::ReturnOutsideFunction));
+        assert!(matches!(err.kind, SemanticErrorKind::ReturnOutsideFunction));
     }
 
     #[test]
     fn return_type_mismatch() {
         let src = "F g:i () { R\n }\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err, SemanticError::ReturnTypeMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::ReturnTypeMismatch { .. }));
     }
 
     #[test]
     fn if_condition_must_be_bool() {
         let err = analyze("I (5) { O 1\n }\n").unwrap_err();
-        assert!(matches!(err, SemanticError::NonBooleanCondition { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::NonBooleanCondition { .. }));
     }
 
     #[test]
     fn while_condition_must_be_bool() {
         let err = analyze("W (5) { O 1\n }\n").unwrap_err();
-        assert!(matches!(err, SemanticError::NonBooleanCondition { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::NonBooleanCondition { .. }));
     }
 
     #[test]
@@ -475,27 +525,27 @@ mod tests {
     fn duplicate_function() {
         let src = "F g:v () { R\n }\nF g:v () { R\n }\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err, SemanticError::DuplicateFunction { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::DuplicateFunction { .. }));
     }
 
     #[test]
     fn unknown_function_call() {
         let err = analyze("O h(1)\n").unwrap_err();
-        assert!(matches!(err, SemanticError::UndefinedFunction { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::UndefinedFunction { .. }));
     }
 
     #[test]
     fn arg_count_mismatch() {
         let src = "F g:i (n:i) { R n\n }\nO g(1, 2)\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err, SemanticError::ArgCountMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::ArgCountMismatch { .. }));
     }
 
     #[test]
     fn arg_type_mismatch() {
         let src = "F g:i (b:b) { R 0\n }\nO g(1)\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err, SemanticError::ArgTypeMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::ArgTypeMismatch { .. }));
     }
 
     #[test]
@@ -514,7 +564,7 @@ mod tests {
     fn cast_bool_to_int_rejected() {
         let src = "F m:v () {\n  b:b = 1 < 2\n  O C b:i\n}\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err, SemanticError::InvalidCast { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::InvalidCast { .. }));
     }
 
     #[test]
@@ -545,24 +595,24 @@ mod tests {
     #[test]
     fn string_to_int_rejected() {
         let err = analyze("v:i = \"5\"\n").unwrap_err();
-        assert!(matches!(err, SemanticError::AssignTypeMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
     }
 
     #[test]
     fn int_to_string_rejected() {
         let err = analyze("s:s = 5\n").unwrap_err();
-        assert!(matches!(err, SemanticError::AssignTypeMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
     }
 
     #[test]
     fn string_to_bool_and_float_rejected() {
         assert!(matches!(
-            analyze("b:b = \"x\"\n").unwrap_err(),
-            SemanticError::AssignTypeMismatch { .. }
+            analyze("b:b = \"x\"\n").unwrap_err().kind,
+            SemanticErrorKind::AssignTypeMismatch { .. }
         ));
         assert!(matches!(
-            analyze("f:f = \"x\"\n").unwrap_err(),
-            SemanticError::AssignTypeMismatch { .. }
+            analyze("f:f = \"x\"\n").unwrap_err().kind,
+            SemanticErrorKind::AssignTypeMismatch { .. }
         ));
     }
 
@@ -574,9 +624,9 @@ mod tests {
     #[test]
     fn string_plus_int_rejected() {
         let err = analyze("O \"a\" + 1\n").unwrap_err();
-        assert!(matches!(err, SemanticError::OperandTypeMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }));
         let err = analyze("O 1 + \"a\"\n").unwrap_err();
-        assert!(matches!(err, SemanticError::OperandTypeMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }));
     }
 
     #[test]
@@ -584,7 +634,7 @@ mod tests {
         for op in ["-", "*", "/"] {
             let err = analyze(&format!("O \"a\" {op} \"b\"\n")).unwrap_err();
             assert!(
-                matches!(err, SemanticError::ExpectedNumeric { .. }),
+                matches!(err.kind, SemanticErrorKind::ExpectedNumeric { .. }),
                 "op {op}: {err:?}"
             );
         }
@@ -598,7 +648,7 @@ mod tests {
     #[test]
     fn string_equals_int_rejected() {
         let err = analyze("O \"a\" == 1\n").unwrap_err();
-        assert!(matches!(err, SemanticError::OperandTypeMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }));
     }
 
     #[test]
@@ -606,7 +656,7 @@ mod tests {
         for op in ["<", ">"] {
             let err = analyze(&format!("O \"a\" {op} \"b\"\n")).unwrap_err();
             assert!(
-                matches!(err, SemanticError::ExpectedNumeric { .. }),
+                matches!(err.kind, SemanticErrorKind::ExpectedNumeric { .. }),
                 "op {op}: {err:?}"
             );
         }
@@ -615,15 +665,15 @@ mod tests {
     #[test]
     fn string_as_condition_rejected() {
         let err = analyze("I (\"a\") { O 1\n }\n").unwrap_err();
-        assert!(matches!(err, SemanticError::NonBooleanCondition { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::NonBooleanCondition { .. }));
     }
 
     #[test]
     fn cast_involving_string_rejected() {
         let err = analyze("O C \"5\":i\n").unwrap_err();
-        assert!(matches!(err, SemanticError::InvalidCast { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::InvalidCast { .. }));
         let err = analyze("v:i = 5\nO C v:s\n").unwrap_err();
-        assert!(matches!(err, SemanticError::InvalidCast { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::InvalidCast { .. }));
     }
 
     #[test]
@@ -636,14 +686,14 @@ mod tests {
     fn string_arg_type_mismatch() {
         let src = "F g:s (n:s) { R n\n }\nO g(1)\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err, SemanticError::ArgTypeMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::ArgTypeMismatch { .. }));
     }
 
     #[test]
     fn string_return_type_mismatch() {
         let src = "F g:i () { R \"x\"\n }\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err, SemanticError::ReturnTypeMismatch { .. }));
+        assert!(matches!(err.kind, SemanticErrorKind::ReturnTypeMismatch { .. }));
     }
 
     #[test]
@@ -655,5 +705,91 @@ mod tests {
     fn factorial_example() {
         let src = "F f:i (n:i) {\n  I (n < 2) { R 1\n }\n  R n * f(n - 1)\n}\nF m:v () {\n  a:i = 5\n  O f(a)\n}\n";
         assert!(analyze(src).is_ok());
+    }
+
+    // ---- spans -------------------------------------------------------
+
+    /// エラーの (行, 列) を返す
+    fn pos(src: &str) -> (usize, usize) {
+        let e = analyze(src).unwrap_err();
+        (e.span.line, e.span.col)
+    }
+
+    #[test]
+    fn display_includes_position() {
+        let src = "F m:v () {\n  a:i = 1\n  b:s = a\n}\n";
+        let e = analyze(src).unwrap_err();
+        assert_eq!(e.to_string(), "cannot assign i to 'b' of type s at 3:9");
+    }
+
+    #[test]
+    fn span_undefined_variable_in_expr() {
+        // O a + x  → x
+        assert_eq!(pos("a:i = 1\nO a + x\n"), (2, 7));
+    }
+
+    #[test]
+    fn span_undefined_assign_target() {
+        assert_eq!(pos("  x = 1\n"), (1, 3));
+    }
+
+    #[test]
+    fn span_assign_mismatch_points_at_value() {
+        // v = "s" → 値の位置
+        assert_eq!(pos("v:i = 1\nv = \"s\"\n"), (2, 5));
+    }
+
+    #[test]
+    fn span_arg_type_mismatch_points_at_arg() {
+        assert_eq!(pos("F g:i (a:i, b:s) { R a\n }\nO g(1, 2)\n"), (3, 8));
+    }
+
+    #[test]
+    fn span_arg_count_and_undefined_function_point_at_call() {
+        assert_eq!(pos("F g:i (a:i) { R a\n }\nO 1 + g()\n"), (3, 7));
+        assert_eq!(pos("O h(1)\n"), (1, 3));
+    }
+
+    #[test]
+    fn span_operand_type_mismatch_points_at_operator() {
+        assert_eq!(pos("O \"a\" + 1\n"), (1, 7));
+        assert_eq!(pos("O 1 == \"a\"\n"), (1, 5));
+    }
+
+    #[test]
+    fn span_expected_numeric_points_at_offending_operand() {
+        assert_eq!(pos("s:s = \"a\"\nO 1 * s\n"), (2, 7));
+        assert_eq!(pos("s:s = \"a\"\nO s * 1\n"), (2, 3));
+    }
+
+    #[test]
+    fn span_duplicates() {
+        assert_eq!(pos("v:i = 1\n v:i = 2\n"), (2, 2));
+        assert_eq!(pos("F g:i (a:i, a:i) { R a\n }\n"), (1, 13));
+        assert_eq!(pos("F g:v () { R\n }\nF g:v () { R\n }\n"), (3, 1));
+        assert_eq!(pos("F g:i (a:i) {\n  a:i = 2\n  R a\n}\n"), (2, 3));
+    }
+
+    #[test]
+    fn span_return_errors() {
+        // 2 つ目の関数の中のエラーも正しい行を指す
+        assert_eq!(pos("F f:i () { R 1\n }\nF g:i () {\n  R \"x\"\n}\n"), (4, 5));
+        // bare R は R 自体
+        assert_eq!(pos("F g:i () {\n  R\n}\n"), (2, 3));
+        assert_eq!(pos("\n  R 1\n"), (2, 3));
+    }
+
+    #[test]
+    fn span_condition_output_cast_get() {
+        assert_eq!(pos("I (5) { O 1\n }\n"), (1, 4));
+        assert_eq!(pos("F g:v () { R\n }\nO g()\n"), (3, 3));
+        assert_eq!(pos("O C \"5\":i\n"), (1, 3));
+        assert_eq!(pos("x:i = 1\nG n:v\n"), (2, 1));
+    }
+
+    #[test]
+    fn span_inside_nested_blocks() {
+        let src = "F m:v () {\n  i:i = 0\n  W (i < 3) {\n    I (i == 1) {\n      O y\n    }\n    i = i + 1\n  }\n}\n";
+        assert_eq!(pos(src), (5, 9));
     }
 }
