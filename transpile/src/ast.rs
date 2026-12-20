@@ -1,5 +1,7 @@
 use std::fmt;
 
+pub use crate::token::Span;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TypeRef {
     Int,   // i
@@ -83,8 +85,32 @@ impl fmt::Display for BinOp {
     }
 }
 
+// ---- 位置情報の規約 ---------------------------------------------------
+// span はエラーを「1 点」で示すときに最も分かりやすい位置を指す。
+//   リテラル / 識別子   : そのトークン
+//   Call                : 関数名
+//   Cast                : `C`
+//   Binary              : 演算子 (単項マイナスの脱糖 `0 - e` では `-`、合成 Int(0) も同位置)
+//   ( e )               : 中の式の span (括弧は捨てる)
+//   VarDecl/Assign/ExprStmt : 先頭の識別子
+//   O / G / R / I / W   : 命令文字
+//   Param               : 名前
+//   Function            : `F`
+
 #[derive(Debug, Clone, PartialEq)]
-pub enum Expr {
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+impl Expr {
+    pub fn new(kind: ExprKind, span: Span) -> Self {
+        Self { kind, span }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExprKind {
     Int(i64),
     Float(f64),
     Str(String),
@@ -105,7 +131,19 @@ pub enum Expr {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Stmt {
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+impl Stmt {
+    pub fn new(kind: StmtKind, span: Span) -> Self {
+        Self { kind, span }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StmtKind {
     VarDecl {
         ty: TypeRef,
         name: String,
@@ -137,6 +175,7 @@ pub enum Stmt {
 pub struct Param {
     pub name: String,
     pub ty: TypeRef,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -145,6 +184,7 @@ pub struct Function {
     pub params: Vec<Param>,
     pub return_type: TypeRef,
     pub body: Vec<Stmt>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

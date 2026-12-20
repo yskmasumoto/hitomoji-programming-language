@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use crate::ast::{BinOp, Expr, Function, Param, Program, Stmt, TypeRef};
+use crate::ast::{BinOp, Expr, ExprKind, Function, Param, Program, Stmt, StmtKind, TypeRef};
 
 pub fn emit_c(program: &Program) -> String {
     let mut e = Emitter::new(program);
@@ -192,8 +192,8 @@ impl Emitter {
     // ---- statements --------------------------------------------------
 
     fn emit_stmt(&mut self, stmt: &Stmt) {
-        match stmt {
-            Stmt::VarDecl { ty, name, init } => {
+        match &stmt.kind {
+            StmtKind::VarDecl { ty, name, init } => {
                 let c = c_type(*ty);
                 let line = match init {
                     Some(expr) => format!("{c} {name} = {};", self.emit_expr(expr)),
@@ -205,12 +205,12 @@ impl Emitter {
                 self.declare_var(name, *ty);
             }
 
-            Stmt::Assign { name, value } => {
+            StmtKind::Assign { name, value } => {
                 let line = format!("{name} = {};", self.emit_expr(value));
                 self.writeln_indent(&line);
             }
 
-            Stmt::Output(expr) => {
+            StmtKind::Output(expr) => {
                 let ty = self.infer_type(expr);
                 let e = self.emit_expr(expr);
                 let line = match ty {
@@ -225,7 +225,7 @@ impl Emitter {
                 self.writeln_indent(&line);
             }
 
-            Stmt::Get { ty, name } => {
+            StmtKind::Get { ty, name } => {
                 if *ty == TypeRef::Str {
                     self.needs.read_line.set(true);
                     self.writeln_indent(&format!("{} {name} = h1_read_line();", c_type(*ty)));
@@ -254,7 +254,7 @@ impl Emitter {
                 self.declare_var(name, *ty);
             }
 
-            Stmt::Return(value) => {
+            StmtKind::Return(value) => {
                 let line = match value {
                     Some(expr) => format!("return {};", self.emit_expr(expr)),
                     None if self.in_main => "return 0;".to_string(),
@@ -263,7 +263,7 @@ impl Emitter {
                 self.writeln_indent(&line);
             }
 
-            Stmt::If {
+            StmtKind::If {
                 cond,
                 then_branch,
                 else_branch,
@@ -290,7 +290,7 @@ impl Emitter {
                 self.writeln_indent("}");
             }
 
-            Stmt::While { cond, body } => {
+            StmtKind::While { cond, body } => {
                 let c = self.emit_expr(cond);
                 self.writeln_indent(&format!("while ({c}) {{"));
                 self.indent += 1;
@@ -303,7 +303,7 @@ impl Emitter {
                 self.writeln_indent("}");
             }
 
-            Stmt::ExprStmt(expr) => {
+            StmtKind::ExprStmt(expr) => {
                 let e = self.emit_expr(expr);
                 self.writeln_indent(&format!("(void){e};"));
             }
@@ -313,13 +313,13 @@ impl Emitter {
     // ---- expressions -------------------------------------------------
 
     fn emit_expr(&self, expr: &Expr) -> String {
-        match expr {
-            Expr::Int(v) => format!("INT64_C({v})"),
-            Expr::Float(v) => format_float_literal(*v),
-            Expr::Str(s) => escape_c_string(s),
-            Expr::Ident(name) => name.clone(),
+        match &expr.kind {
+            ExprKind::Int(v) => format!("INT64_C({v})"),
+            ExprKind::Float(v) => format_float_literal(*v),
+            ExprKind::Str(s) => escape_c_string(s),
+            ExprKind::Ident(name) => name.clone(),
             // semantic 通過後なので、片側が s なら両側 s。左辺だけ見れば足りる。
-            Expr::Binary { op: BinOp::Eq, lhs, rhs } if self.infer_type(lhs) == TypeRef::Str => {
+            ExprKind::Binary { op: BinOp::Eq, lhs, rhs } if self.infer_type(lhs) == TypeRef::Str => {
                 self.needs.strcmp.set(true);
                 format!(
                     "(strcmp({}, {}) == 0)",
@@ -327,11 +327,11 @@ impl Emitter {
                     self.emit_expr(rhs)
                 )
             }
-            Expr::Binary { op: BinOp::Add, lhs, rhs } if self.infer_type(lhs) == TypeRef::Str => {
+            ExprKind::Binary { op: BinOp::Add, lhs, rhs } if self.infer_type(lhs) == TypeRef::Str => {
                 self.needs.concat.set(true);
                 format!("h1_concat({}, {})", self.emit_expr(lhs), self.emit_expr(rhs))
             }
-            Expr::Binary { op, lhs, rhs } => {
+            ExprKind::Binary { op, lhs, rhs } => {
                 format!(
                     "({} {} {})",
                     self.emit_expr(lhs),
@@ -339,11 +339,11 @@ impl Emitter {
                     self.emit_expr(rhs)
                 )
             }
-            Expr::Call { name, args } => {
+            ExprKind::Call { name, args } => {
                 let parts: Vec<String> = args.iter().map(|a| self.emit_expr(a)).collect();
                 format!("{name}({})", parts.join(", "))
             }
-            Expr::Cast { value, ty } => {
+            ExprKind::Cast { value, ty } => {
                 format!("(({})({}))", c_type(*ty), self.emit_expr(value))
             }
         }
@@ -352,14 +352,14 @@ impl Emitter {
     // ---- type inference (codegen 内の軽量版) -------------------------
 
     fn infer_type(&self, expr: &Expr) -> TypeRef {
-        match expr {
-            Expr::Int(_) => TypeRef::Int,
-            Expr::Float(_) => TypeRef::Float,
-            Expr::Str(_) => TypeRef::Str,
-            Expr::Ident(name) => self
+        match &expr.kind {
+            ExprKind::Int(_) => TypeRef::Int,
+            ExprKind::Float(_) => TypeRef::Float,
+            ExprKind::Str(_) => TypeRef::Str,
+            ExprKind::Ident(name) => self
                 .lookup(name)
                 .expect("variable type must exist after semantic analysis"),
-            Expr::Binary { op, lhs, rhs } => {
+            ExprKind::Binary { op, lhs, rhs } => {
                 if op.is_comparison() {
                     TypeRef::Bool
                 } else {
@@ -374,13 +374,13 @@ impl Emitter {
                     }
                 }
             }
-            Expr::Call { name, .. } => {
+            ExprKind::Call { name, .. } => {
                 self.functions
                     .get(name)
                     .expect("function must exist after semantic analysis")
                     .return_type
             }
-            Expr::Cast { ty, .. } => *ty,
+            ExprKind::Cast { ty, .. } => *ty,
         }
     }
 
@@ -433,7 +433,7 @@ fn function_signature(f: &Function) -> String {
     } else {
         f.params
             .iter()
-            .map(|Param { name, ty }| format!("{} {name}", c_type(*ty)))
+            .map(|Param { name, ty, .. }| format!("{} {name}", c_type(*ty)))
             .collect::<Vec<_>>()
             .join(", ")
     };

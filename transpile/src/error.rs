@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::token::Span;
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum LexError {
     #[error("unknown instruction '{ch}' at {line}:{col}")]
@@ -35,8 +37,22 @@ pub enum ParseError {
     UnexpectedEof,
 }
 
+/// 位置付きの意味解析エラー。種類は `kind`、発生位置は `span` (規約は `ast.rs` 参照)。
 #[derive(Debug, Error, PartialEq, Eq)]
-pub enum SemanticError {
+#[error("{kind} at {}:{}", span.line, span.col)]
+pub struct SemanticError {
+    pub kind: SemanticErrorKind,
+    pub span: Span,
+}
+
+impl SemanticError {
+    pub fn new(kind: SemanticErrorKind, span: Span) -> Self {
+        Self { kind, span }
+    }
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum SemanticErrorKind {
     #[error("variable '{name}' is already declared")]
     DuplicateVariable { name: String },
 
