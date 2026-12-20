@@ -1,4 +1,4 @@
-use crate::error::LexError;
+use crate::error::{LexError, LexErrorKind};
 use crate::token::{Token, TokenKind};
 
 const INSTRUCTIONS: &[char] = &['F', 'I', 'E', 'W', 'R', 'O', 'G', 'C'];
@@ -68,7 +68,8 @@ impl<'a> Tokenizer<'a> {
             if c == b'\n' {
                 self.line += 1;
                 self.col = 1;
-            } else {
+            } else if c & 0xC0 != 0x80 {
+                // 列は文字 (Unicode スカラー値) 単位。UTF-8 の継続バイトは数えない
                 self.col += 1;
             }
             self.pos += 1;
@@ -97,29 +98,23 @@ impl<'a> Tokenizer<'a> {
 
         // Rust の f64 パーサは "3." を 3.0 として受理してしまうので、明示的に弾く
         if has_dot && !text.ends_with(|c: char| c.is_ascii_digit()) {
-            return Err(LexError::InvalidNumber {
-                text: text.to_string(),
-                line: start_line,
-                col: start_col,
-            });
+            return Err(LexError::new(
+                LexErrorKind::InvalidNumber {
+                    text: text.to_string(),
+                },
+                start_line,
+                start_col,
+            ));
         }
 
         let kind = if has_dot {
             text.parse::<f64>()
                 .map(TokenKind::Float)
-                .map_err(|_| LexError::InvalidNumber {
-                    text: text.to_string(),
-                    line: start_line,
-                    col: start_col,
-                })?
+                .map_err(|_| invalid_number(text, start_line, start_col))?
         } else {
             text.parse::<i64>()
                 .map(TokenKind::Int)
-                .map_err(|_| LexError::InvalidNumber {
-                    text: text.to_string(),
-                    line: start_line,
-                    col: start_col,
-                })?
+                .map_err(|_| invalid_number(text, start_line, start_col))?
         };
 
         Ok(Token::new(kind, start_line, start_col))
@@ -135,7 +130,11 @@ impl<'a> Tokenizer<'a> {
             if INSTRUCTIONS.contains(&c) {
                 return Ok(Token::new(TokenKind::Instruction(c), line, col));
             }
-            return Err(LexError::UnknownInstruction { ch: c, line, col });
+            return Err(LexError::new(
+                LexErrorKind::UnknownInstruction { ch: c },
+                line,
+                col,
+            ));
         }
 
         // 小文字: 直前が ':' なら TypeChar、それ以外は Ident
@@ -157,7 +156,9 @@ impl<'a> Tokenizer<'a> {
         let mut bytes: Vec<u8> = Vec::new();
         loop {
             match self.peek() {
-                None | Some(b'\n') => return Err(LexError::UnterminatedString { line, col }),
+                None | Some(b'\n') => {
+                    return Err(LexError::new(LexErrorKind::UnterminatedString, line, col));
+                }
                 Some(b'"') => {
                     self.advance();
                     break;
@@ -168,7 +169,7 @@ impl<'a> Tokenizer<'a> {
                     self.advance();
                     let resolved = match self.peek() {
                         None | Some(b'\n') => {
-                            return Err(LexError::UnterminatedString { line, col });
+                            return Err(LexError::new(LexErrorKind::UnterminatedString, line, col));
                         }
                         Some(b'n') => b'\n',
                         Some(b't') => b'\t',
@@ -177,11 +178,11 @@ impl<'a> Tokenizer<'a> {
                         Some(b'"') => b'"',
                         Some(_) => {
                             let ch = self.current_char();
-                            return Err(LexError::InvalidEscape {
-                                ch,
-                                line: esc_line,
-                                col: esc_col,
-                            });
+                            return Err(LexError::new(
+                                LexErrorKind::InvalidEscape { ch },
+                                esc_line,
+                                esc_col,
+                            ));
                         }
                     };
                     bytes.push(resolved);
@@ -234,16 +235,26 @@ impl<'a> Tokenizer<'a> {
             b':' => TokenKind::Colon,
             b',' => TokenKind::Comma,
             _ => {
-                return Err(LexError::UnexpectedChar {
-                    ch: c as char,
+                return Err(LexError::new(
+                    LexErrorKind::UnexpectedChar { ch: c as char },
                     line,
                     col,
-                });
+                ));
             }
         };
         self.advance();
         Ok(Token::new(kind, line, col))
     }
+}
+
+fn invalid_number(text: &str, line: usize, col: usize) -> LexError {
+    LexError::new(
+        LexErrorKind::InvalidNumber {
+            text: text.to_string(),
+        },
+        line,
+        col,
+    )
 }
 
 #[cfg(test)]
@@ -359,18 +370,14 @@ mod tests {
         let err = Tokenizer::new("X").tokenize().unwrap_err();
         assert_eq!(
             err,
-            LexError::UnknownInstruction {
-                ch: 'X',
-                line: 1,
-                col: 1,
-            }
+            LexError::new(LexErrorKind::UnknownInstruction { ch: 'X' }, 1, 1)
         );
     }
 
     #[test]
     fn trailing_dot_in_number_is_error() {
         let err = Tokenizer::new("3.").tokenize().unwrap_err();
-        assert!(matches!(err, LexError::InvalidNumber { .. }));
+        assert!(matches!(err.kind, LexErrorKind::InvalidNumber { .. }));
     }
 
     #[test]
@@ -378,11 +385,7 @@ mod tests {
         let err = Tokenizer::new("@").tokenize().unwrap_err();
         assert_eq!(
             err,
-            LexError::UnexpectedChar {
-                ch: '@',
-                line: 1,
-                col: 1,
-            }
+            LexError::new(LexErrorKind::UnexpectedChar { ch: '@' }, 1, 1)
         );
     }
 
@@ -438,21 +441,28 @@ mod tests {
     }
 
     #[test]
+    fn col_counts_chars_not_bytes() {
+        let tokens = Tokenizer::new(r#"a:s = "あい" + b"#).tokenize().unwrap();
+        assert_eq!(tokens[5].kind, TokenKind::Plus);
+        assert_eq!(tokens[5].span, crate::token::Span::new(1, 12));
+    }
+
+    #[test]
     fn unterminated_string_at_eof() {
         let err = Tokenizer::new(r#"O "abc"#).tokenize().unwrap_err();
-        assert_eq!(err, LexError::UnterminatedString { line: 1, col: 3 });
+        assert_eq!(err, LexError::new(LexErrorKind::UnterminatedString, 1, 3));
     }
 
     #[test]
     fn unterminated_string_at_newline() {
         let err = Tokenizer::new("O \"abc\n\"").tokenize().unwrap_err();
-        assert_eq!(err, LexError::UnterminatedString { line: 1, col: 3 });
+        assert_eq!(err, LexError::new(LexErrorKind::UnterminatedString, 1, 3));
     }
 
     #[test]
     fn backslash_at_eof_is_unterminated() {
         let err = Tokenizer::new("\"abc\\").tokenize().unwrap_err();
-        assert_eq!(err, LexError::UnterminatedString { line: 1, col: 1 });
+        assert_eq!(err, LexError::new(LexErrorKind::UnterminatedString, 1, 1));
     }
 
     #[test]
@@ -460,18 +470,14 @@ mod tests {
         let err = Tokenizer::new(r#""a\qb""#).tokenize().unwrap_err();
         assert_eq!(
             err,
-            LexError::InvalidEscape {
-                ch: 'q',
-                line: 1,
-                col: 3,
-            }
+            LexError::new(LexErrorKind::InvalidEscape { ch: 'q' }, 1, 3)
         );
     }
 
     #[test]
     fn nul_escape_is_rejected() {
         let err = Tokenizer::new(r#""a\0""#).tokenize().unwrap_err();
-        assert!(matches!(err, LexError::InvalidEscape { ch: '0', .. }));
+        assert!(matches!(err.kind, LexErrorKind::InvalidEscape { ch: '0' }));
     }
 
     #[test]

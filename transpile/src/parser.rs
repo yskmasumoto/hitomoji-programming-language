@@ -1,5 +1,5 @@
 use crate::ast::{BinOp, Expr, ExprKind, Function, Param, Program, Stmt, StmtKind, TypeRef};
-use crate::error::ParseError;
+use crate::error::{ParseError, ParseErrorKind};
 use crate::token::{Span, Token, TokenKind};
 
 pub struct Parser {
@@ -90,7 +90,7 @@ impl Parser {
                 break;
             }
             if matches!(self.peek().kind, TokenKind::Eof) {
-                return Err(ParseError::UnexpectedEof);
+                return Err(ParseError::new(ParseErrorKind::UnexpectedEof, self.peek().span));
             }
             stmts.push(self.parse_statement()?);
         }
@@ -382,12 +382,12 @@ impl Parser {
     }
 
     fn unexpected(&self, msg: &str) -> ParseError {
-        let span = self.peek().span;
-        ParseError::UnexpectedToken {
-            msg: format!("{msg} (got {})", self.peek().kind),
-            line: span.line,
-            col: span.col,
-        }
+        ParseError::new(
+            ParseErrorKind::UnexpectedToken {
+                msg: format!("{msg} (got {})", self.peek().kind),
+            },
+            self.peek().span,
+        )
     }
 }
 
@@ -783,8 +783,9 @@ mod tests {
     fn error_on_dangling_else() {
         // E は If の後にしか来てはいけない
         let err = parse_err("E { }\n");
-        match err {
-            ParseError::UnexpectedToken { .. } => {}
+        assert_eq!(err.span, Span::new(1, 1));
+        match err.kind {
+            ParseErrorKind::UnexpectedToken { .. } => {}
             _ => panic!("unexpected error variant: {err:?}"),
         }
     }
@@ -792,6 +793,7 @@ mod tests {
     #[test]
     fn error_on_unterminated_block() {
         let err = parse_err("F m:v () {\n");
-        assert_eq!(err, ParseError::UnexpectedEof);
+        assert_eq!(err.kind, ParseErrorKind::UnexpectedEof);
+        assert_eq!(err.span, Span::new(2, 1));
     }
 }
