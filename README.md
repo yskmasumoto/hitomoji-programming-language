@@ -1,5 +1,10 @@
 # Hitomoji (H1) Language
 
+> [!IMPORTANT]
+> H1 is currently a **joke programming language**. It is not intended for production use.
+>
+> H1 は現時点では **ジョーク言語** です。実用を目的としたものではありません。
+
 H1 は、すべての識別子と命令を英数字1文字に凝縮した、ミニマリズム指向のコンパイル型言語です。
 ソースを **C にトランスパイルし、C コンパイラでネイティブバイナリを生成する** 方式を採用しています。
 
