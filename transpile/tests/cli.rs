@@ -51,3 +51,42 @@ fn missing_file_is_plain_error() {
     assert!(!ok);
     assert!(stderr.starts_with("Error: failed to read"), "{stderr}");
 }
+
+fn cc_available() -> bool {
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+    Command::new(cc)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn build_with_opt_and_debug_flags_runs() {
+    if !cc_available() {
+        eprintln!("skipping: cc not available");
+        return;
+    }
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../test2.h1");
+    let dir = std::env::temp_dir().join(format!("h1c_cli_opt_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for flags in [&["-O2", "-g"][..], &["-Os"][..], &["-O0"][..]] {
+        let exe = dir.join(format!("fact{}", flags.join("")));
+        let mut args = vec!["build", src.to_str().unwrap(), "-o", exe.to_str().unwrap()];
+        args.extend_from_slice(flags);
+        let (ok, stderr) = h1c_stderr(&args);
+        assert!(ok, "{flags:?}: {stderr}");
+        let out = Command::new(&exe).output().expect("run built binary");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "120\n", "{flags:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn build_rejects_bad_opt_flag() {
+    let (ok, stderr) = h1c_stderr(&["build", "x.h1", "-O9"]);
+    assert!(!ok);
+    assert!(
+        stderr.starts_with("Error: unsupported optimization flag '-O9'"),
+        "{stderr}"
+    );
+}

@@ -38,6 +38,9 @@ cargo run -- emit ../test2.h1
 # 3. C にトランスパイル → cc でコンパイル → 実行ファイル生成
 cargo run -- build ../test2.h1 -o fact
 ./fact            # => 120
+
+# 最適化 + デバッグシンボル付きでビルド
+cargo run -- build ../test2.h1 -o fact -O2 -g
 ```
 
 ---
@@ -178,14 +181,15 @@ F m:v () {
 | `G n:b`                       | 🚫 codegen で `#error`       |
 | エラー位置情報の伝搬          | ✅ 全フェーズ (`... at 行:列`) |
 | エラー時のソース該当行表示    | ✅ rustc 風 (行 + `^`、端末では赤) |
-| **テスト**                    | **162 件 (ユニット + 統合)** |
+| `build` の最適化/デバッグフラグ | ✅ `-O0`〜`-O3` `-Os` `-g`  |
+| **テスト**                    | **170 件 (ユニット + 統合)** |
 
 ### Rust 実装の構成 (`transpile/`)
 
 ```
 src/
 ├── lib.rs        モジュール公開
-├── main.rs       CLI エントリ (subcommand)
+├── main.rs       CLI エントリ (subcommand, build 引数解析)
 ├── error.rs      LexError / ParseError / SemanticError (thiserror)
 ├── diagnostic.rs CompileError + ソース行付きエラー表示
 ├── token.rs      Token, TokenKind, Span
@@ -200,7 +204,7 @@ tests/
 ├── parser.rs              統合テスト (構文)
 ├── semantic.rs            統合テスト (意味)
 ├── codegen.rs             生成 C を cc でコンパイル＋実行＋出力比較
-├── cli.rs                 h1c バイナリのエラー表示
+├── cli.rs                 h1c バイナリのエラー表示・build フラグ
 └── fixtures/*.h1          テスト用 H1 ソース
 ```
 
@@ -213,8 +217,19 @@ tests/
 ```
 h1c check <file.h1>             トークン列、AST、意味解析結果を表示
 h1c emit  <file.h1>             生成された C ソースを stdout に出力
-h1c build <file.h1> [-o name]   C を生成し $CC でコンパイル (デフォルト: cc, 出力: a.out)
+h1c build <file.h1> [-o name] [-O0|-O1|-O2|-O3|-Os] [-g]
+                                C を生成し $CC でコンパイル (デフォルト: cc, 出力: a.out)
 ```
+
+`build` のオプションは順不同で指定できます:
+
+| オプション | 意味 |
+|------------|------|
+| `-o name`  | 出力ファイル名 (デフォルト `a.out`) |
+| `-O0` `-O1` `-O2` `-O3` `-Os` | C コンパイラの最適化レベル。未指定ならコンパイラ既定。複数指定時は最後が有効 |
+| `-g`       | デバッグシンボルを付与 (`lldb` / `gdb` は生成 C の行を指す) |
+
+上記以外の `-O…` (例: `-O4`, `-Ofast`) や未知のオプションはエラーになります。
 
 ソースに誤りがあると、該当行を示して終了コード 1 で終わります:
 
@@ -271,5 +286,5 @@ cargo clippy --all-targets -- -D warnings
 
 - [x] `s` (String) 型 + 文字列リテラルのサポート
 - [x] semantic エラーへの位置情報伝搬
-- [ ] `build` への最適化フラグ (`-O2` 等) と debug シンボル切替
+- [x] `build` への最適化フラグ (`-O2` 等) と debug シンボル切替
 - [x] エラー時のソース該当行表示
