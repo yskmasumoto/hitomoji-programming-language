@@ -72,7 +72,8 @@ fn print_usage() {
     eprintln!("USAGE:");
     eprintln!("  h1c check <file.h1>            tokens, AST, semantic check");
     eprintln!("  h1c emit  <file.h1>            generate C source to stdout");
-    eprintln!("  h1c build <file.h1> [-o name]  generate C and compile with $CC (default: cc)");
+    eprintln!("  h1c build <file.h1> [-o name] [-O0|-O1|-O2|-O3|-Os] [-g]");
+    eprintln!("                                 generate C and compile with $CC (default: cc)");
 }
 
 fn cmd_check(args: &[String]) -> CliResult<()> {
@@ -102,27 +103,64 @@ fn cmd_emit(args: &[String]) -> CliResult<()> {
     Ok(())
 }
 
-fn cmd_build(args: &[String]) -> CliResult<()> {
-    // 引数解析: <file.h1> [-o name]
-    let mut file: Option<PathBuf> = None;
-    let mut output = PathBuf::from("a.out");
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "-o" => {
-                i += 1;
-                output = args
-                    .get(i)
-                    .ok_or("'-o' requires a value")?
-                    .into();
+/// `build` サブコマンドの引数。
+#[derive(Debug, PartialEq)]
+struct BuildOptions {
+    file: PathBuf,
+    output: PathBuf,
+    /// `-O0` 〜 `-O3`, `-Os`。未指定なら C コンパイラの既定に任せる。
+    opt_level: Option<&'static str>,
+    /// `-g`: デバッグシンボルを付ける。
+    debug: bool,
+}
+
+impl BuildOptions {
+    /// 引数解析: `<file.h1> [-o name] [-O0|-O1|-O2|-O3|-Os] [-g]`。
+    /// `-O` は複数指定すると最後のものが有効 (cc と同じ)。
+    fn parse(args: &[String]) -> Result<Self, String> {
+        const OPT_LEVELS: [&str; 5] = ["-O0", "-O1", "-O2", "-O3", "-Os"];
+        let mut file: Option<PathBuf> = None;
+        let mut output = PathBuf::from("a.out");
+        let mut opt_level = None;
+        let mut debug = false;
+        let mut it = args.iter();
+        while let Some(arg) = it.next() {
+            match arg.as_str() {
+                "-o" => output = it.next().ok_or("'-o' requires a value")?.into(),
+                "-g" => debug = true,
+                o if o.starts_with("-O") => {
+                    opt_level = Some(*OPT_LEVELS.iter().find(|&&l| l == o).ok_or_else(|| {
+                        format!(
+                            "unsupported optimization flag '{o}' (expected one of {})",
+                            OPT_LEVELS.join(", ")
+                        )
+                    })?);
+                }
+                o if o.starts_with('-') => return Err(format!("unknown option '{o}'")),
+                other if file.is_none() => file = Some(PathBuf::from(other)),
+                other => return Err(format!("unexpected argument '{other}'")),
             }
-            other if file.is_none() => file = Some(PathBuf::from(other)),
-            other => return Err(format!("unexpected argument '{other}'").into()),
         }
-        i += 1;
+        Ok(Self {
+            file: file.ok_or("build: missing <file.h1>")?,
+            output,
+            opt_level,
+            debug,
+        })
     }
-    let path = file.ok_or("build: missing <file.h1>")?;
-    let program = compile_frontend(&path)?;
+
+    /// C コンパイラに渡す追加フラグ。
+    fn cc_flags(&self) -> Vec<&'static str> {
+        self.opt_level
+            .into_iter()
+            .chain(self.debug.then_some("-g"))
+            .collect()
+    }
+}
+
+fn cmd_build(args: &[String]) -> CliResult<()> {
+    let opts = BuildOptions::parse(args)?;
+    let program = compile_frontend(&opts.file)?;
     let c_source = emit_c(&program);
 
     // テンポラリ .c に書き出して cc を呼ぶ
@@ -132,11 +170,13 @@ fn cmd_build(args: &[String]) -> CliResult<()> {
     std::fs::write(&c_path, &c_source)?;
 
     let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+    let output = &opts.output;
     let status = Command::new(&cc)
         .arg("-std=c11")
+        .args(opts.cc_flags())
         .arg(&c_path)
         .arg("-o")
-        .arg(&output)
+        .arg(output)
         .status()
         .map_err(|e| format!("failed to invoke {cc}: {e}"))?;
 
@@ -171,4 +211,61 @@ fn require_path(args: &[String], cmd: &str) -> CliResult<PathBuf> {
     args.first()
         .map(PathBuf::from)
         .ok_or_else(|| format!("{cmd}: missing <file.h1>").into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<BuildOptions, String> {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        BuildOptions::parse(&args)
+    }
+
+    #[test]
+    fn defaults() {
+        let o = parse(&["a.h1"]).unwrap();
+        assert_eq!(o.file, PathBuf::from("a.h1"));
+        assert_eq!(o.output, PathBuf::from("a.out"));
+        assert_eq!(o.opt_level, None);
+        assert!(!o.debug);
+        assert!(o.cc_flags().is_empty());
+    }
+
+    #[test]
+    fn opt_and_debug_in_any_order() {
+        let o = parse(&["-g", "-O2", "a.h1", "-o", "x"]).unwrap();
+        assert_eq!(o.file, PathBuf::from("a.h1"));
+        assert_eq!(o.output, PathBuf::from("x"));
+        assert_eq!(o.cc_flags(), vec!["-O2", "-g"]);
+    }
+
+    #[test]
+    fn last_opt_level_wins() {
+        let o = parse(&["a.h1", "-O3", "-Os"]).unwrap();
+        assert_eq!(o.cc_flags(), vec!["-Os"]);
+    }
+
+    #[test]
+    fn rejects_unsupported_opt_level() {
+        for bad in ["-O", "-O4", "-Ofast", "-Oz"] {
+            let e = parse(&["a.h1", bad]).unwrap_err();
+            assert!(e.contains("unsupported optimization flag"), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_option() {
+        assert_eq!(parse(&["a.h1", "-x"]).unwrap_err(), "unknown option '-x'");
+    }
+
+    #[test]
+    fn missing_values() {
+        assert_eq!(parse(&["a.h1", "-o"]).unwrap_err(), "'-o' requires a value");
+        assert_eq!(parse(&["-O2"]).unwrap_err(), "build: missing <file.h1>");
+        assert_eq!(
+            parse(&["a.h1", "b.h1"]).unwrap_err(),
+            "unexpected argument 'b.h1'"
+        );
+    }
 }
