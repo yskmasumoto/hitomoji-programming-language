@@ -1,0 +1,38 @@
+name: rustfmt
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  fmt:
+    name: cargo fmt --check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: transpile
+    steps:
+      # このリポジトリはオブジェクト形式が SHA-256。actions/checkout は SHA-1 で
+      # リポジトリを初期化するため SHA-256 のコミットを取得できない。手動で取得する。
+      - name: Checkout (SHA-256 repository)
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.https://github.com/.extraheader="$auth" \
+            fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install rustfmt
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+      - run: cargo fmt --version
+      - run: cargo fmt --check

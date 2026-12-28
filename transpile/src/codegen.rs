@@ -342,7 +342,11 @@ impl Emitter {
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Ident(name) => name.clone(),
             // semantic 通過後なので、片側が s なら両側 s。左辺だけ見れば足りる。
-            ExprKind::Binary { op: BinOp::Eq, lhs, rhs } if self.infer_type(lhs) == TypeRef::Str => {
+            ExprKind::Binary {
+                op: BinOp::Eq,
+                lhs,
+                rhs,
+            } if self.infer_type(lhs) == TypeRef::Str => {
                 self.needs.strcmp.set(true);
                 format!(
                     "(strcmp({}, {}) == 0)",
@@ -350,9 +354,17 @@ impl Emitter {
                     self.emit_expr(rhs)
                 )
             }
-            ExprKind::Binary { op: BinOp::Add, lhs, rhs } if self.infer_type(lhs) == TypeRef::Str => {
+            ExprKind::Binary {
+                op: BinOp::Add,
+                lhs,
+                rhs,
+            } if self.infer_type(lhs) == TypeRef::Str => {
                 self.needs.concat.set(true);
-                format!("h1_concat({}, {})", self.emit_expr(lhs), self.emit_expr(rhs))
+                format!(
+                    "h1_concat({}, {})",
+                    self.emit_expr(lhs),
+                    self.emit_expr(rhs)
+                )
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 format!(
@@ -518,7 +530,11 @@ fn escape_c_string(s: &str) -> String {
 /// Float リテラルを必ず小数点込みで表示する（"5" は int リテラルとみなされうるため）。
 fn format_float_literal(v: f64) -> String {
     let s = format!("{v}");
-    if s.contains('.') || s.contains('e') || s.contains('E') || s.contains("inf") || s.contains("nan")
+    if s.contains('.')
+        || s.contains('e')
+        || s.contains('E')
+        || s.contains("inf")
+        || s.contains("nan")
     {
         s
     } else {
@@ -536,9 +552,7 @@ mod tests {
     fn to_c(src: &str) -> String {
         let tokens = Tokenizer::new(src).tokenize().expect("tokenize");
         let program = Parser::new(tokens).parse().expect("parse");
-        SemanticAnalyzer::new()
-            .analyze(&program)
-            .expect("semantic");
+        SemanticAnalyzer::new().analyze(&program).expect("semantic");
         emit_c(&program)
     }
 

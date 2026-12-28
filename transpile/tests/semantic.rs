@@ -30,13 +30,19 @@ fn while_loop_fixture_passes_semantic() {
 #[test]
 fn invalid_type_mismatch_fixture_fails() {
     let err = analyze(&load_fixture("invalid_type_mismatch.h1")).unwrap_err();
-    assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
+    assert!(matches!(
+        err.kind,
+        SemanticErrorKind::AssignTypeMismatch { .. }
+    ));
 }
 
 #[test]
 fn invalid_undefined_var_fixture_fails() {
     let err = analyze(&load_fixture("invalid_undefined_var.h1")).unwrap_err();
-    assert!(matches!(err.kind, SemanticErrorKind::UndefinedVariable { .. }));
+    assert!(matches!(
+        err.kind,
+        SemanticErrorKind::UndefinedVariable { .. }
+    ));
 }
 
 #[test]
@@ -52,7 +58,10 @@ fn invalid_fixtures_report_position() {
     assert!(err.to_string().ends_with(" at 1:7"), "{err}");
     // O m → `m` の位置
     let err = analyze(&load_fixture("invalid_undefined_var.h1")).unwrap_err();
-    assert!(matches!(err.kind, SemanticErrorKind::UndefinedVariable { .. }));
+    assert!(matches!(
+        err.kind,
+        SemanticErrorKind::UndefinedVariable { .. }
+    ));
     assert_eq!((err.span.line, err.span.col), (1, 3));
 }
 
@@ -64,7 +73,10 @@ fn bools_fixture_passes_semantic() {
 #[test]
 fn invalid_bool_operand_fixture_fails() {
     let err = analyze(&load_fixture("invalid_bool_operand.h1")).unwrap_err();
-    assert!(matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }));
+    assert!(matches!(
+        err.kind,
+        SemanticErrorKind::OperandTypeMismatch { .. }
+    ));
     // t == 1 → `==` の位置
     assert_eq!((err.span.line, err.span.col), (2, 5));
 }

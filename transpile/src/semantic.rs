@@ -478,19 +478,28 @@ mod tests {
     #[test]
     fn undefined_variable() {
         let err = analyze("O v\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::UndefinedVariable { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::UndefinedVariable { .. }
+        ));
     }
 
     #[test]
     fn duplicate_var_in_same_scope() {
         let err = analyze("v:i = 1\nv:i = 2\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::DuplicateVariable { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::DuplicateVariable { .. }
+        ));
     }
 
     #[test]
     fn type_mismatch_on_assignment() {
         let err = analyze("v:b = 1\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::AssignTypeMismatch { .. }
+        ));
     }
 
     #[test]
@@ -506,7 +515,10 @@ mod tests {
     #[test]
     fn float_literal_with_fraction_rejected_for_int() {
         let err = analyze("v:i = 5.5\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::AssignTypeMismatch { .. }
+        ));
     }
 
     #[test]
@@ -526,19 +538,28 @@ mod tests {
     fn return_type_mismatch() {
         let src = "F g:i () { R\n }\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::ReturnTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::ReturnTypeMismatch { .. }
+        ));
     }
 
     #[test]
     fn if_condition_must_be_bool() {
         let err = analyze("I (5) { O 1\n }\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::NonBooleanCondition { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::NonBooleanCondition { .. }
+        ));
     }
 
     #[test]
     fn while_condition_must_be_bool() {
         let err = analyze("W (5) { O 1\n }\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::NonBooleanCondition { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::NonBooleanCondition { .. }
+        ));
     }
 
     #[test]
@@ -550,27 +571,39 @@ mod tests {
     fn duplicate_function() {
         let src = "F g:v () { R\n }\nF g:v () { R\n }\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::DuplicateFunction { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::DuplicateFunction { .. }
+        ));
     }
 
     #[test]
     fn unknown_function_call() {
         let err = analyze("O h(1)\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::UndefinedFunction { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::UndefinedFunction { .. }
+        ));
     }
 
     #[test]
     fn arg_count_mismatch() {
         let src = "F g:i (n:i) { R n\n }\nO g(1, 2)\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::ArgCountMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::ArgCountMismatch { .. }
+        ));
     }
 
     #[test]
     fn arg_type_mismatch() {
         let src = "F g:i (b:b) { R 0\n }\nO g(1)\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::ArgTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::ArgTypeMismatch { .. }
+        ));
     }
 
     #[test]
@@ -620,13 +653,19 @@ mod tests {
     #[test]
     fn string_to_int_rejected() {
         let err = analyze("v:i = \"5\"\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::AssignTypeMismatch { .. }
+        ));
     }
 
     #[test]
     fn int_to_string_rejected() {
         let err = analyze("s:s = 5\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::AssignTypeMismatch { .. }
+        ));
     }
 
     #[test]
@@ -649,9 +688,15 @@ mod tests {
     #[test]
     fn string_plus_int_rejected() {
         let err = analyze("O \"a\" + 1\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::OperandTypeMismatch { .. }
+        ));
         let err = analyze("O 1 + \"a\"\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::OperandTypeMismatch { .. }
+        ));
     }
 
     #[test]
@@ -673,7 +718,10 @@ mod tests {
     #[test]
     fn string_equals_int_rejected() {
         let err = analyze("O \"a\" == 1\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::OperandTypeMismatch { .. }
+        ));
     }
 
     #[test]
@@ -690,7 +738,10 @@ mod tests {
     #[test]
     fn string_as_condition_rejected() {
         let err = analyze("I (\"a\") { O 1\n }\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::NonBooleanCondition { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::NonBooleanCondition { .. }
+        ));
     }
 
     #[test]
@@ -711,14 +762,20 @@ mod tests {
     fn string_arg_type_mismatch() {
         let src = "F g:s (n:s) { R n\n }\nO g(1)\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::ArgTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::ArgTypeMismatch { .. }
+        ));
     }
 
     #[test]
     fn string_return_type_mismatch() {
         let src = "F g:i () { R \"x\"\n }\n";
         let err = analyze(src).unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::ReturnTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::ReturnTypeMismatch { .. }
+        ));
     }
 
     #[test]
@@ -798,7 +855,10 @@ mod tests {
     #[test]
     fn span_return_errors() {
         // 2 つ目の関数の中のエラーも正しい行を指す
-        assert_eq!(pos("F f:i () { R 1\n }\nF g:i () {\n  R \"x\"\n}\n"), (4, 5));
+        assert_eq!(
+            pos("F f:i () { R 1\n }\nF g:i () {\n  R \"x\"\n}\n"),
+            (4, 5)
+        );
         // bare R は R 自体
         assert_eq!(pos("F g:i () {\n  R\n}\n"), (2, 3));
         assert_eq!(pos("\n  R 1\n"), (2, 3));
@@ -830,7 +890,12 @@ mod tests {
 
     #[test]
     fn bool_equality_with_other_type_rejected() {
-        for src in ["O Y == 1\n", "O 1 == N\n", "O Y == \"Y\"\n", "O \"Y\" == Y\n"] {
+        for src in [
+            "O Y == 1\n",
+            "O 1 == N\n",
+            "O Y == \"Y\"\n",
+            "O \"Y\" == Y\n",
+        ] {
             let err = analyze(src).unwrap_err();
             assert!(
                 matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }),
@@ -850,7 +915,10 @@ mod tests {
         }
         // s + b は文字列連結の型不一致
         let err = analyze("O \"a\" + Y\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::OperandTypeMismatch { .. }
+        ));
     }
 
     #[test]
@@ -877,7 +945,8 @@ mod tests {
 
     #[test]
     fn logical_operators_yield_bool() {
-        let src = "t:b = Y & N\nu:b = t | !t\nI (1 < 2 & !(3 == 4)) { O t\n }\nW (N | N) { O 1\n }\n";
+        let src =
+            "t:b = Y & N\nu:b = t | !t\nI (1 < 2 & !(3 == 4)) { O t\n }\nW (N | N) { O 1\n }\n";
         assert!(analyze(src).is_ok());
     }
 
@@ -903,9 +972,15 @@ mod tests {
     #[test]
     fn logical_result_not_numeric() {
         let err = analyze("O (Y & N) + 1\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::ExpectedNumeric { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::ExpectedNumeric { .. }
+        ));
         let err = analyze("x:i = !Y\n").unwrap_err();
-        assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
+        assert!(matches!(
+            err.kind,
+            SemanticErrorKind::AssignTypeMismatch { .. }
+        ));
     }
 
     #[test]
