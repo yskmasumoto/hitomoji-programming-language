@@ -234,6 +234,9 @@ impl<'a> Tokenizer<'a> {
             b'<' => TokenKind::Lt,
             b'>' => TokenKind::Gt,
             b'=' => TokenKind::Eq,
+            b'&' => TokenKind::Amp,
+            b'|' => TokenKind::Pipe,
+            b'!' => TokenKind::Bang,
             b'(' => TokenKind::LParen,
             b')' => TokenKind::RParen,
             b'{' => TokenKind::LBrace,
@@ -519,6 +522,37 @@ mod tests {
         assert_eq!(
             err,
             LexError::new(LexErrorKind::UnknownInstruction { ch: 'T' }, 1, 1)
+        );
+    }
+
+    #[test]
+    fn logical_operators() {
+        assert_eq!(
+            kinds("!a & b | c"),
+            vec![
+                TokenKind::Bang,
+                TokenKind::Ident('a'),
+                TokenKind::Amp,
+                TokenKind::Ident('b'),
+                TokenKind::Pipe,
+                TokenKind::Ident('c'),
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn doubled_logical_operators_are_separate_tokens() {
+        // && / || は H1 には無い。1 文字ずつのトークンになり、構文解析で弾かれる
+        assert_eq!(
+            kinds("&&||"),
+            vec![
+                TokenKind::Amp,
+                TokenKind::Amp,
+                TokenKind::Pipe,
+                TokenKind::Pipe,
+                TokenKind::Eof,
+            ]
         );
     }
 }

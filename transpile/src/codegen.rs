@@ -369,6 +369,7 @@ impl Emitter {
             ExprKind::Cast { value, ty } => {
                 format!("(({})({}))", c_type(*ty), self.emit_expr(value))
             }
+            ExprKind::Not(operand) => format!("(!{})", self.emit_expr(operand)),
         }
     }
 
@@ -384,7 +385,7 @@ impl Emitter {
                 .lookup(name)
                 .expect("variable type must exist after semantic analysis"),
             ExprKind::Binary { op, lhs, rhs } => {
-                if op.is_comparison() {
+                if op.is_comparison() || op.is_logical() {
                     TypeRef::Bool
                 } else {
                     let lt = self.infer_type(lhs);
@@ -405,6 +406,7 @@ impl Emitter {
                     .return_type
             }
             ExprKind::Cast { ty, .. } => *ty,
+            ExprKind::Not(_) => TypeRef::Bool,
         }
     }
 
@@ -483,6 +485,9 @@ fn c_binop(op: BinOp) -> &'static str {
         BinOp::Lt => "<",
         BinOp::Gt => ">",
         BinOp::Eq => "==",
+        // 短絡評価は C の && / || にそのまま任せる
+        BinOp::And => "&&",
+        BinOp::Or => "||",
     }
 }
 
@@ -731,5 +736,11 @@ mod tests {
         let line = out.find("h1_read_line(void) {").unwrap();
         let boolean = out.find("h1_read_bool(void) {").unwrap();
         assert!(line < boolean);
+    }
+
+    #[test]
+    fn logical_operators_emit_short_circuit_c() {
+        let out = to_c("O Y & N | !Y\n");
+        assert!(out.contains("((true && false) || (!true))"), "{out}");
     }
 }

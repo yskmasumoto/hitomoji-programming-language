@@ -49,6 +49,8 @@ pub enum BinOp {
     Lt,
     Gt,
     Eq,
+    And,
+    Or,
 }
 
 impl BinOp {
@@ -60,12 +62,19 @@ impl BinOp {
         matches!(self, Self::Lt | Self::Gt | Self::Eq)
     }
 
+    pub fn is_logical(self) -> bool {
+        matches!(self, Self::And | Self::Or)
+    }
+
     /// Pratt パーシング用の左束縛力。値が大きいほど優先順位が高い。
+    /// 単項の `!` と `-` はこれらより強く結合する (parse_primary で処理)。
     pub fn binding_power(self) -> u8 {
         match self {
-            Self::Lt | Self::Gt | Self::Eq => 1,
-            Self::Add | Self::Sub => 2,
-            Self::Mul | Self::Div => 3,
+            Self::Or => 1,
+            Self::And => 2,
+            Self::Lt | Self::Gt | Self::Eq => 3,
+            Self::Add | Self::Sub => 4,
+            Self::Mul | Self::Div => 5,
         }
     }
 }
@@ -80,6 +89,8 @@ impl fmt::Display for BinOp {
             Self::Lt => "<",
             Self::Gt => ">",
             Self::Eq => "==",
+            Self::And => "&",
+            Self::Or => "|",
         };
         f.write_str(s)
     }
@@ -90,6 +101,7 @@ impl fmt::Display for BinOp {
 //   リテラル / 識別子   : そのトークン
 //   Call                : 関数名
 //   Cast                : `C`
+//   Not                 : `!`
 //   Binary              : 演算子 (単項マイナスの脱糖 `0 - e` では `-`、合成 Int(0) も同位置)
 //   ( e )               : 中の式の span (括弧は捨てる)
 //   VarDecl/Assign/ExprStmt : 先頭の識別子
@@ -129,6 +141,8 @@ pub enum ExprKind {
         value: Box<Expr>,
         ty: TypeRef,
     },
+    /// 論理否定 `!e`
+    Not(Box<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

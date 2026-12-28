@@ -64,3 +64,12 @@ fn bools_fixture_tokenizes() {
     assert!(kinds.contains(&TokenKind::TypeChar('b')));
     assert_eq!(kinds.last(), Some(&TokenKind::Eof));
 }
+
+#[test]
+fn logic_fixture_tokenizes() {
+    let kinds = tokenize(&load_fixture("logic.h1"));
+    assert!(kinds.contains(&TokenKind::Amp));
+    assert!(kinds.contains(&TokenKind::Pipe));
+    assert!(kinds.contains(&TokenKind::Bang));
+    assert_eq!(kinds.last(), Some(&TokenKind::Eof));
+}

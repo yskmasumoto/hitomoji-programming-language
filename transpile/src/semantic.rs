@@ -292,6 +292,13 @@ impl SemanticAnalyzer {
                 let lt = self.infer_type(lhs, scope)?;
                 let rt = self.infer_type(rhs, scope)?;
 
+                // 論理演算: b & b / b | b のみ
+                if op.is_logical() {
+                    assert_bool(lt, lhs.span)?;
+                    assert_bool(rt, rhs.span)?;
+                    return Ok(TypeRef::Bool);
+                }
+
                 // 非数値の演算: s + s (連結)、s == s / b == b (比較) のみ。暗黙変換は一切しない。
                 let non_numeric = |t| matches!(t, TypeRef::Str | TypeRef::Bool);
                 let str_concat = *op == BinOp::Add && (lt == TypeRef::Str || rt == TypeRef::Str);
@@ -369,6 +376,11 @@ impl SemanticAnalyzer {
                 Ok(sig.return_type)
             }
 
+            ExprKind::Not(operand) => {
+                assert_bool(self.infer_type(operand, scope)?, operand.span)?;
+                Ok(TypeRef::Bool)
+            }
+
             ExprKind::Cast { value, ty } => {
                 let from = self.infer_type(value, scope)?;
                 if cast_allowed(from, *ty) {
@@ -384,6 +396,17 @@ impl SemanticAnalyzer {
                 }
             }
         }
+    }
+}
+
+fn assert_bool(t: TypeRef, span: Span) -> Result<(), SemanticError> {
+    if t == TypeRef::Bool {
+        Ok(())
+    } else {
+        Err(err(
+            SemanticErrorKind::ExpectedBool { got: t.to_string() },
+            span,
+        ))
     }
 }
 
@@ -850,5 +873,44 @@ mod tests {
     #[test]
     fn get_bool_ok() {
         assert!(analyze("G g:b\nI (g) { O 1\n }\n").is_ok());
+    }
+
+    #[test]
+    fn logical_operators_yield_bool() {
+        let src = "t:b = Y & N\nu:b = t | !t\nI (1 < 2 & !(3 == 4)) { O t\n }\nW (N | N) { O 1\n }\n";
+        assert!(analyze(src).is_ok());
+    }
+
+    #[test]
+    fn logical_operands_must_be_bool() {
+        for (src, col) in [
+            ("O Y & 1\n", 7),
+            ("O 1 | Y\n", 3),
+            ("O \"a\" & Y\n", 3),
+            ("O Y | 1.5\n", 7),
+            ("O !1\n", 4),
+            ("O !\"\"\n", 4),
+        ] {
+            let err = analyze(src).unwrap_err();
+            assert!(
+                matches!(err.kind, SemanticErrorKind::ExpectedBool { .. }),
+                "{src:?}: {err}"
+            );
+            assert_eq!(err.span, Span::new(1, col), "{src:?}");
+        }
+    }
+
+    #[test]
+    fn logical_result_not_numeric() {
+        let err = analyze("O (Y & N) + 1\n").unwrap_err();
+        assert!(matches!(err.kind, SemanticErrorKind::ExpectedNumeric { .. }));
+        let err = analyze("x:i = !Y\n").unwrap_err();
+        assert!(matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }));
+    }
+
+    #[test]
+    fn expected_bool_message() {
+        let e = analyze("O Y & 1\n").unwrap_err();
+        assert_eq!(e.to_string(), "expected boolean type, got i at 1:7");
     }
 }

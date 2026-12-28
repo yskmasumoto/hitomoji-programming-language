@@ -97,6 +97,9 @@ pub enum SemanticErrorKind {
     #[error("expected numeric type, got {got}")]
     ExpectedNumeric { got: String },
 
+    #[error("expected boolean type, got {got}")]
+    ExpectedBool { got: String },
+
     #[error("cannot assign {value_type} to '{name}' of type {target_type}")]
     AssignTypeMismatch {
         name: String,
