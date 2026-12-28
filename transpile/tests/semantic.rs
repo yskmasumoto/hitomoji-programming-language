@@ -68,3 +68,8 @@ fn invalid_bool_operand_fixture_fails() {
     // t == 1 → `==` の位置
     assert_eq!((err.span.line, err.span.col), (2, 5));
 }
+
+#[test]
+fn logic_fixture_passes_semantic() {
+    assert!(analyze(&load_fixture("logic.h1")).is_ok());
+}

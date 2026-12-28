@@ -218,6 +218,8 @@ impl Parser {
                 TokenKind::Lt => BinOp::Lt,
                 TokenKind::Gt => BinOp::Gt,
                 TokenKind::EqEq => BinOp::Eq,
+                TokenKind::Amp => BinOp::And,
+                TokenKind::Pipe => BinOp::Or,
                 _ => break,
             };
             let bp = op.binding_power();
@@ -288,6 +290,12 @@ impl Parser {
                     },
                     span,
                 ))
+            }
+            TokenKind::Bang => {
+                // 論理否定: 単項マイナスと同じく直後の primary にだけ掛かる
+                self.advance();
+                let operand = self.parse_primary()?;
+                Ok(Expr::new(ExprKind::Not(Box::new(operand)), span))
             }
             TokenKind::Instruction('C') => {
                 // C 値:型 — 式の中でキャスト
@@ -430,6 +438,7 @@ mod tests {
                 value: Box::new(strip_expr(value)),
                 ty: *ty,
             },
+            ExprKind::Not(e) => ExprKind::Not(Box::new(strip_expr(e))),
             other => other.clone(),
         };
         Expr::new(kind, Z)
@@ -820,5 +829,93 @@ mod tests {
             panic!("expected VarDecl with init");
         };
         assert_eq!(e.span, Span::new(1, 7));
+    }
+
+    fn boolean(b: bool) -> Expr {
+        Expr::new(ExprKind::Bool(b), Z)
+    }
+
+    fn not(e: Expr) -> Expr {
+        Expr::new(ExprKind::Not(Box::new(e)), Z)
+    }
+
+    fn output_shape(src: &str) -> Expr {
+        let s = stmts(src);
+        let StmtKind::Output(e) = &s[0].kind else {
+            panic!("expected Output");
+        };
+        e.clone()
+    }
+
+    #[test]
+    fn and_binds_tighter_than_or() {
+        // a | b & c → a | (b & c)
+        assert_eq!(
+            output_shape("O Y | N & Y\n"),
+            bin(
+                BinOp::Or,
+                boolean(true),
+                bin(BinOp::And, boolean(false), boolean(true))
+            )
+        );
+    }
+
+    #[test]
+    fn comparison_binds_tighter_than_logical() {
+        // 1 < 2 & 3 == 4 → (1 < 2) & (3 == 4)
+        assert_eq!(
+            output_shape("O 1 < 2 & 3 == 4\n"),
+            bin(
+                BinOp::And,
+                bin(BinOp::Lt, int(1), int(2)),
+                bin(BinOp::Eq, int(3), int(4))
+            )
+        );
+    }
+
+    #[test]
+    fn logical_operators_are_left_associative() {
+        assert_eq!(
+            output_shape("O Y | N | Y\n"),
+            bin(
+                BinOp::Or,
+                bin(BinOp::Or, boolean(true), boolean(false)),
+                boolean(true)
+            )
+        );
+    }
+
+    #[test]
+    fn not_binds_to_primary() {
+        // !Y == N → (!Y) == N
+        assert_eq!(
+            output_shape("O !Y == N\n"),
+            bin(BinOp::Eq, not(boolean(true)), boolean(false))
+        );
+        // !(Y == N) は括弧の中全体
+        assert_eq!(
+            output_shape("O !(Y == N)\n"),
+            not(bin(BinOp::Eq, boolean(true), boolean(false)))
+        );
+        assert_eq!(output_shape("O !!Y\n"), not(not(boolean(true))));
+    }
+
+    #[test]
+    fn not_span_is_bang() {
+        let p = parse_src("O N & !Y\n");
+        let StmtKind::Output(e) = &p.statements[0].kind else {
+            panic!("expected Output");
+        };
+        let ExprKind::Binary { rhs, .. } = &e.kind else {
+            panic!("expected Binary");
+        };
+        assert_eq!(e.span, Span::new(1, 5));
+        assert_eq!(rhs.span, Span::new(1, 7));
+    }
+
+    #[test]
+    fn doubled_and_is_parse_error() {
+        let err = parse_err("O Y && N\n");
+        assert_eq!(err.span, Span::new(1, 6));
     }
 }

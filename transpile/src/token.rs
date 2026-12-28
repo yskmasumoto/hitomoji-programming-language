@@ -18,6 +18,9 @@ pub enum TokenKind {
     Gt,
     Eq,
     EqEq,
+    Amp,  // &
+    Pipe, // |
+    Bang, // !
 
     LParen,
     RParen,
@@ -48,6 +51,9 @@ impl fmt::Display for TokenKind {
             TokenKind::Gt => write!(f, ">"),
             TokenKind::Eq => write!(f, "="),
             TokenKind::EqEq => write!(f, "=="),
+            TokenKind::Amp => write!(f, "&"),
+            TokenKind::Pipe => write!(f, "|"),
+            TokenKind::Bang => write!(f, "!"),
             TokenKind::LParen => write!(f, "("),
             TokenKind::RParen => write!(f, ")"),
             TokenKind::LBrace => write!(f, "{{"),

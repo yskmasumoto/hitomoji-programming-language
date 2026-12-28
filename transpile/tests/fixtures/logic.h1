@@ -1,0 +1,37 @@
+F c:s (x:b) {
+  I (x) {
+    R "T"
+  }
+  R "F"
+}
+
+F t:v (a:b, b:b) {
+  O c(a) + c(b) + c(a & b) + c(a | b)
+}
+
+F s:b () {
+  O "called"
+  R Y
+}
+
+F m:v () {
+  t(Y, Y)
+  t(Y, N)
+  t(N, Y)
+  t(N, N)
+  O !Y
+  O !(1 == 2)
+  x:i = 5
+  I (0 < x & x < 10 & !(x == 7)) {
+    O "in range"
+  }
+  i:i = 0
+  W (!(i == 3) | N) {
+    i = i + 1
+  }
+  O i
+  r:b = N & s()
+  r = Y | s()
+  r = Y & s()
+  O r
+}

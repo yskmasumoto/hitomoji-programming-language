@@ -277,3 +277,21 @@ fn get_bool_rejects_other_input() {
         );
     }
 }
+
+#[test]
+fn logic_fixture_runs() {
+    let Some(out) = compile_and_run(&load_fixture("logic.h1"), "") else {
+        eprintln!("skipping: cc not available");
+        return;
+    };
+    assert_eq!(
+        out,
+        // 真理値表 (a, b, a & b, a | b)
+        "TTTT\nTFFT\nFTFT\nFFFF\n\
+         false\ntrue\n\
+         in range\n\
+         3\n\
+         called\n\
+         true\n"
+    );
+}
