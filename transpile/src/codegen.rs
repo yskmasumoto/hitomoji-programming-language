@@ -21,6 +21,7 @@ struct RuntimeNeeds {
     strcmp: Cell<bool>,
     concat: Cell<bool>,
     read_line: Cell<bool>,
+    read_bool: Cell<bool>,
 }
 
 struct Emitter {
@@ -73,6 +74,20 @@ const H1_READ_LINE_HELPER: &str = r#"static const char* h1_read_line(void) {
 }
 "#;
 
+/// `G n:b`: 1 行読んで "true" / "false" のみ受理。それ以外 (EOF 含む) は実行時エラーで終了コード 1。
+const H1_READ_BOOL_HELPER: &str = r#"static bool h1_read_bool(void) {
+    const char* s = h1_read_line();
+    if (strcmp(s, "true") == 0) return true;
+    if (strcmp(s, "false") == 0) return false;
+    if (s[0] == '\0' && feof(stdin)) {
+        fputs("h1: G expected 'true' or 'false', got end of input\n", stderr);
+    } else {
+        fprintf(stderr, "h1: G expected 'true' or 'false', got \"%s\"\n", s);
+    }
+    exit(1);
+}
+"#;
+
 impl Emitter {
     fn new(program: &Program) -> Self {
         let mut functions = HashMap::new();
@@ -106,9 +121,10 @@ impl Emitter {
 
     fn emit_prelude(&mut self) {
         let concat = self.needs.concat.get();
-        let read_line = self.needs.read_line.get();
+        let read_bool = self.needs.read_bool.get();
+        let read_line = self.needs.read_line.get() || read_bool;
         let heap = concat || read_line;
-        let string_h = concat || self.needs.strcmp.get();
+        let string_h = concat || read_bool || self.needs.strcmp.get();
 
         self.writeln("#include <stdio.h>");
         self.writeln("#include <stdint.h>");
@@ -129,6 +145,9 @@ impl Emitter {
         }
         if read_line {
             self.writeln(H1_READ_LINE_HELPER);
+        }
+        if read_bool {
+            self.writeln(H1_READ_BOOL_HELPER);
         }
     }
 
@@ -199,6 +218,8 @@ impl Emitter {
                     Some(expr) => format!("{c} {name} = {};", self.emit_expr(expr)),
                     // 未初期化のポインタを printf/strcmp に渡すと即 UB なので空文字列で初期化
                     None if *ty == TypeRef::Str => format!("{c} {name} = \"\";"),
+                    // 未初期化の bool を読むのは UB なので false で初期化
+                    None if *ty == TypeRef::Bool => format!("{c} {name} = false;"),
                     None => format!("{c} {name};"),
                 };
                 self.writeln_indent(&line);
@@ -232,6 +253,12 @@ impl Emitter {
                     self.declare_var(name, *ty);
                     return;
                 }
+                if *ty == TypeRef::Bool {
+                    self.needs.read_bool.set(true);
+                    self.writeln_indent(&format!("{} {name} = h1_read_bool();", c_type(*ty)));
+                    self.declare_var(name, *ty);
+                    return;
+                }
                 self.writeln_indent(&format!("{} {name};", c_type(*ty)));
                 match ty {
                     TypeRef::Int => {
@@ -243,13 +270,8 @@ impl Emitter {
                     TypeRef::Float => {
                         self.writeln_indent(&format!("scanf(\"%lf\", &{name});"));
                     }
-                    TypeRef::Str => unreachable!("handled above"),
-                    TypeRef::Bool | TypeRef::Void => {
-                        // 入力に対応しているのは i/f/s のみ。それ以外は明示エラー
-                        self.writeln_indent(&format!(
-                            "#error \"G is only supported for 'i', 'f' and 's' types (got {ty})\""
-                        ));
-                    }
+                    TypeRef::Str | TypeRef::Bool => unreachable!("handled above"),
+                    TypeRef::Void => unreachable!("G into void rejected by semantic analysis"),
                 }
                 self.declare_var(name, *ty);
             }
@@ -317,6 +339,7 @@ impl Emitter {
             ExprKind::Int(v) => format!("INT64_C({v})"),
             ExprKind::Float(v) => format_float_literal(*v),
             ExprKind::Str(s) => escape_c_string(s),
+            ExprKind::Bool(b) => b.to_string(),
             ExprKind::Ident(name) => name.clone(),
             // semantic 通過後なので、片側が s なら両側 s。左辺だけ見れば足りる。
             ExprKind::Binary { op: BinOp::Eq, lhs, rhs } if self.infer_type(lhs) == TypeRef::Str => {
@@ -356,6 +379,7 @@ impl Emitter {
             ExprKind::Int(_) => TypeRef::Int,
             ExprKind::Float(_) => TypeRef::Float,
             ExprKind::Str(_) => TypeRef::Str,
+            ExprKind::Bool(_) => TypeRef::Bool,
             ExprKind::Ident(name) => self
                 .lookup(name)
                 .expect("variable type must exist after semantic analysis"),
@@ -664,5 +688,48 @@ mod tests {
         let count = out.matches("return 0;").count();
         assert!(count >= 1);
         assert!(!out.contains("return;"));
+    }
+
+    #[test]
+    fn bool_literals_emit_c_keywords() {
+        let out = to_c("t:b = Y\nu:b = N\n");
+        assert!(out.contains("bool t = true;"));
+        assert!(out.contains("bool u = false;"));
+    }
+
+    #[test]
+    fn uninitialized_bool_is_false() {
+        let out = to_c("t:b\n");
+        assert!(out.contains("bool t = false;"));
+    }
+
+    #[test]
+    fn bool_equality_is_plain_c_equality() {
+        let out = to_c("O Y == N\n");
+        assert!(out.contains("(true == false)"));
+        assert!(!out.contains("strcmp"));
+    }
+
+    #[test]
+    fn bool_programs_without_get_need_no_runtime() {
+        let out = to_c("t:b = Y\nO t == N\n");
+        assert!(!out.contains("#include <stdlib.h>"));
+        assert!(!out.contains("#include <string.h>"));
+        assert!(!out.contains("h1_read"));
+    }
+
+    #[test]
+    fn get_bool_uses_read_bool_helper() {
+        let out = to_c("G g:b\nO g\n");
+        assert!(out.contains("bool g = h1_read_bool();"));
+        assert!(out.contains("static bool h1_read_bool(void)"));
+        assert!(out.contains("static const char* h1_read_line(void)"));
+        assert!(out.contains("#include <stdlib.h>"));
+        assert!(out.contains("#include <string.h>"));
+        assert!(!out.contains("#error"));
+        // ヘルパは依存先より後に定義される
+        let line = out.find("h1_read_line(void) {").unwrap();
+        let boolean = out.find("h1_read_bool(void) {").unwrap();
+        assert!(line < boolean);
     }
 }

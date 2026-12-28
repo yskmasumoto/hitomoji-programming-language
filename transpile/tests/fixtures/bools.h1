@@ -1,0 +1,30 @@
+F n:b (x:i) {
+  R x < 0
+}
+
+F m:v () {
+  t:b = Y
+  u:b
+  O t
+  O u
+  O t == N
+  O n(0 - 1) == Y
+  t = N
+  O t
+  O Y == Y
+  i:i = 0
+  d:b = N
+  W (d == N) {
+    i = i + 1
+    I (i == 3) {
+      d = Y
+    }
+  }
+  O i
+  G g:b
+  I (g) {
+    O "got true"
+  } E {
+    O "got false"
+  }
+}

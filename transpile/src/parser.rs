@@ -256,6 +256,10 @@ impl Parser {
                 self.advance();
                 Ok(Expr::new(ExprKind::Str(s), span))
             }
+            TokenKind::Bool(b) => {
+                self.advance();
+                Ok(Expr::new(ExprKind::Bool(b), span))
+            }
             TokenKind::Ident(c) => {
                 self.advance();
                 let name = c.to_string();
@@ -795,5 +799,26 @@ mod tests {
         let err = parse_err("F m:v () {\n");
         assert_eq!(err.kind, ParseErrorKind::UnexpectedEof);
         assert_eq!(err.span, Span::new(2, 1));
+    }
+
+    #[test]
+    fn bool_literals_parse() {
+        assert_eq!(
+            stmts("O Y == N\n"),
+            vec![st(StmtKind::Output(bin(
+                BinOp::Eq,
+                Expr::new(ExprKind::Bool(true), Z),
+                Expr::new(ExprKind::Bool(false), Z),
+            )))]
+        );
+    }
+
+    #[test]
+    fn bool_literal_span() {
+        let p = parse_src("x:b = N\n");
+        let StmtKind::VarDecl { init: Some(e), .. } = &p.statements[0].kind else {
+            panic!("expected VarDecl with init");
+        };
+        assert_eq!(e.span, Span::new(1, 7));
     }
 }

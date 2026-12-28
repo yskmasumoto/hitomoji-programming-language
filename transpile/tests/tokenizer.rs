@@ -55,3 +55,12 @@ fn strings_fixture_tokenizes() {
     assert!(kinds.contains(&TokenKind::EqEq));
     assert_eq!(kinds.last(), Some(&TokenKind::Eof));
 }
+
+#[test]
+fn bools_fixture_tokenizes() {
+    let kinds = tokenize(&load_fixture("bools.h1"));
+    assert!(kinds.contains(&TokenKind::Bool(true)));
+    assert!(kinds.contains(&TokenKind::Bool(false)));
+    assert!(kinds.contains(&TokenKind::TypeChar('b')));
+    assert_eq!(kinds.last(), Some(&TokenKind::Eof));
+}
