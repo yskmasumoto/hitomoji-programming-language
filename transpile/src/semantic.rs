@@ -280,6 +280,7 @@ impl SemanticAnalyzer {
             ExprKind::Int(_) => Ok(TypeRef::Int),
             ExprKind::Float(_) => Ok(TypeRef::Float),
             ExprKind::Str(_) => Ok(TypeRef::Str),
+            ExprKind::Bool(_) => Ok(TypeRef::Bool),
             ExprKind::Ident(name) => scope.lookup(name).ok_or_else(|| {
                 err(
                     SemanticErrorKind::UndefinedVariable { name: name.clone() },
@@ -291,10 +292,11 @@ impl SemanticAnalyzer {
                 let lt = self.infer_type(lhs, scope)?;
                 let rt = self.infer_type(rhs, scope)?;
 
-                // 文字列演算: s + s (連結) と s == s (比較) のみ。暗黙変換は一切しない。
-                if matches!(op, BinOp::Add | BinOp::Eq)
-                    && (lt == TypeRef::Str || rt == TypeRef::Str)
-                {
+                // 非数値の演算: s + s (連結)、s == s / b == b (比較) のみ。暗黙変換は一切しない。
+                let non_numeric = |t| matches!(t, TypeRef::Str | TypeRef::Bool);
+                let str_concat = *op == BinOp::Add && (lt == TypeRef::Str || rt == TypeRef::Str);
+                let non_numeric_eq = *op == BinOp::Eq && (non_numeric(lt) || non_numeric(rt));
+                if str_concat || non_numeric_eq {
                     if lt != rt {
                         return Err(err(
                             SemanticErrorKind::OperandTypeMismatch {
@@ -791,5 +793,62 @@ mod tests {
     fn span_inside_nested_blocks() {
         let src = "F m:v () {\n  i:i = 0\n  W (i < 3) {\n    I (i == 1) {\n      O y\n    }\n    i = i + 1\n  }\n}\n";
         assert_eq!(pos(src), (5, 9));
+    }
+
+    #[test]
+    fn bool_literals_ok() {
+        assert!(analyze("t:b = Y\nt = N\nI (t) { O t\n }\nW (N) { O 1\n }\n").is_ok());
+    }
+
+    #[test]
+    fn bool_equality_yields_bool() {
+        assert!(analyze("t:b = Y == N\nu:b = (1 < 2) == t\n").is_ok());
+    }
+
+    #[test]
+    fn bool_equality_with_other_type_rejected() {
+        for src in ["O Y == 1\n", "O 1 == N\n", "O Y == \"Y\"\n", "O \"Y\" == Y\n"] {
+            let err = analyze(src).unwrap_err();
+            assert!(
+                matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }),
+                "{src:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn bool_arithmetic_and_ordering_rejected() {
+        for src in ["O Y + 1\n", "O Y - N\n", "O Y < N\n", "O 1 > N\n"] {
+            let err = analyze(src).unwrap_err();
+            assert!(
+                matches!(err.kind, SemanticErrorKind::ExpectedNumeric { .. }),
+                "{src:?}: {err}"
+            );
+        }
+        // s + b は文字列連結の型不一致
+        let err = analyze("O \"a\" + Y\n").unwrap_err();
+        assert!(matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }));
+    }
+
+    #[test]
+    fn bool_not_assignable_to_numbers() {
+        for src in ["x:i = Y\n", "x:f = N\n", "x:s = Y\n"] {
+            let err = analyze(src).unwrap_err();
+            assert!(
+                matches!(err.kind, SemanticErrorKind::AssignTypeMismatch { .. }),
+                "{src:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cast_bool_literal_rejected() {
+        let err = analyze("O C Y:i\n").unwrap_err();
+        assert!(matches!(err.kind, SemanticErrorKind::InvalidCast { .. }));
+    }
+
+    #[test]
+    fn get_bool_ok() {
+        assert!(analyze("G g:b\nI (g) { O 1\n }\n").is_ok());
     }
 }

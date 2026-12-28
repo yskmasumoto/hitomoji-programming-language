@@ -90,3 +90,15 @@ fn build_rejects_bad_opt_flag() {
         "{stderr}"
     );
 }
+
+#[test]
+fn bool_operand_mismatch_points_at_operator() {
+    let path = fixture("invalid_bool_operand.h1");
+    let (ok, stderr) = h1c_stderr(&["check", path.to_str().unwrap()]);
+    assert!(!ok);
+    assert!(
+        stderr.starts_with("error: operand types of '==' do not match: b and i"),
+        "{stderr}"
+    );
+    assert!(stderr.ends_with("2 | O t == 1\n  |     ^\n"), "{stderr}");
+}

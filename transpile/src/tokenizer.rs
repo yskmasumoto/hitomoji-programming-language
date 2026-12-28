@@ -127,6 +127,12 @@ impl<'a> Tokenizer<'a> {
         self.advance();
 
         if c.is_ascii_uppercase() {
+            // 真偽値リテラルも大文字 1 文字の予約語。F は Function なので Y(es) / N(o)
+            match c {
+                'Y' => return Ok(Token::new(TokenKind::Bool(true), line, col)),
+                'N' => return Ok(Token::new(TokenKind::Bool(false), line, col)),
+                _ => {}
+            }
             if INSTRUCTIONS.contains(&c) {
                 return Ok(Token::new(TokenKind::Instruction(c), line, col));
             }
@@ -486,5 +492,33 @@ mod tests {
         // a @ 1:1, NEWLINE @ 1:2, b @ 2:3, EOF @ 2:4
         assert_eq!(tokens[0].span, crate::token::Span::new(1, 1));
         assert_eq!(tokens[2].span, crate::token::Span::new(2, 3));
+    }
+
+    #[test]
+    fn bool_literals() {
+        assert_eq!(
+            kinds("x:b = Y\ny = N"),
+            vec![
+                TokenKind::Ident('x'),
+                TokenKind::Colon,
+                TokenKind::TypeChar('b'),
+                TokenKind::Eq,
+                TokenKind::Bool(true),
+                TokenKind::Newline,
+                TokenKind::Ident('y'),
+                TokenKind::Eq,
+                TokenKind::Bool(false),
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn t_is_not_a_bool_literal() {
+        let err = Tokenizer::new("T").tokenize().unwrap_err();
+        assert_eq!(
+            err,
+            LexError::new(LexErrorKind::UnknownInstruction { ch: 'T' }, 1, 1)
+        );
     }
 }

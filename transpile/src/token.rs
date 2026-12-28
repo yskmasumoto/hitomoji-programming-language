@@ -8,6 +8,7 @@ pub enum TokenKind {
     Int(i64),
     Float(f64),
     Str(String), // エスケープ解決済みの文字列リテラル
+    Bool(bool),  // Y (true) / N (false)
 
     Plus,
     Minus,
@@ -38,6 +39,7 @@ impl fmt::Display for TokenKind {
             TokenKind::Int(v) => write!(f, "INT({v})"),
             TokenKind::Float(v) => write!(f, "FLOAT({v})"),
             TokenKind::Str(s) => write!(f, "STR({s:?})"),
+            TokenKind::Bool(b) => write!(f, "BOOL({b})"),
             TokenKind::Plus => write!(f, "+"),
             TokenKind::Minus => write!(f, "-"),
             TokenKind::Star => write!(f, "*"),

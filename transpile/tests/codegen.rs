@@ -28,6 +28,19 @@ fn cc_available() -> bool {
 /// H1 ソースをトランスパイル → cc でコンパイル → 実行して stdout を返す。
 /// stdin は `input` から流し込む。cc が利用不能なら `None` を返してテストをスキップさせる。
 fn compile_and_run(h1_source: &str, input: &str) -> Option<String> {
+    let output = compile_and_run_output(h1_source, input)?;
+    if !output.status.success() {
+        panic!(
+            "binary exited unsuccessfully: {}\nstderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Some(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// `compile_and_run` と同じだが、終了コードを問わず実行結果をそのまま返す。
+fn compile_and_run_output(h1_source: &str, input: &str) -> Option<std::process::Output> {
     if !cc_available() {
         return None;
     }
@@ -77,16 +90,7 @@ fn compile_and_run(h1_source: &str, input: &str) -> Option<String> {
     }
     let output = child.wait_with_output().expect("wait child");
     let _ = std::fs::remove_dir_all(&work_dir);
-
-    if !output.status.success() {
-        panic!(
-            "binary exited unsuccessfully: {}\nstderr: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    Some(String::from_utf8_lossy(&output.stdout).to_string())
+    Some(output)
 }
 
 #[test]
@@ -207,4 +211,69 @@ fn arithmetic_precedence() {
         return;
     };
     assert_eq!(out, "7\n9\n");
+}
+
+#[test]
+fn bools_fixture_runs() {
+    let Some(out) = compile_and_run(&load_fixture("bools.h1"), "true\n") else {
+        eprintln!("skipping: cc not available");
+        return;
+    };
+    assert_eq!(
+        out,
+        "true\n\
+         false\n\
+         false\n\
+         true\n\
+         false\n\
+         true\n\
+         3\n\
+         got true\n"
+    );
+}
+
+#[test]
+fn get_bool_reads_false_without_trailing_newline() {
+    let src = "G g:b\nO g\n";
+    let Some(out) = compile_and_run(src, "false") else {
+        eprintln!("skipping: cc not available");
+        return;
+    };
+    assert_eq!(out, "false\n");
+}
+
+#[test]
+fn get_bool_accepts_crlf() {
+    let src = "G g:b\nO g\n";
+    let Some(out) = compile_and_run(src, "true\r\n") else {
+        eprintln!("skipping: cc not available");
+        return;
+    };
+    assert_eq!(out, "true\n");
+}
+
+#[test]
+fn get_bool_rejects_other_input() {
+    let src = "G g:b\nO \"unreachable\"\n";
+    for (input, expected) in [
+        ("1\n", "got \"1\""),
+        ("Y\n", "got \"Y\""),
+        ("True\n", "got \"True\""),
+        (" true\n", "got \" true\""),
+        ("\n", "got \"\""),
+        ("", "got end of input"),
+    ] {
+        let Some(output) = compile_and_run_output(src, input) else {
+            eprintln!("skipping: cc not available");
+            return;
+        };
+        assert_eq!(output.status.code(), Some(1), "input {input:?}");
+        assert!(output.stdout.is_empty(), "input {input:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            stderr,
+            format!("h1: G expected 'true' or 'false', {expected}\n"),
+            "input {input:?}"
+        );
+    }
 }

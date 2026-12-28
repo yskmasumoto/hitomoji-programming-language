@@ -114,6 +114,7 @@ pub enum ExprKind {
     Int(i64),
     Float(f64),
     Str(String),
+    Bool(bool),
     Ident(String),
     Binary {
         op: BinOp,

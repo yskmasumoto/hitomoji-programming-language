@@ -55,3 +55,16 @@ fn invalid_fixtures_report_position() {
     assert!(matches!(err.kind, SemanticErrorKind::UndefinedVariable { .. }));
     assert_eq!((err.span.line, err.span.col), (1, 3));
 }
+
+#[test]
+fn bools_fixture_passes_semantic() {
+    assert!(analyze(&load_fixture("bools.h1")).is_ok());
+}
+
+#[test]
+fn invalid_bool_operand_fixture_fails() {
+    let err = analyze(&load_fixture("invalid_bool_operand.h1")).unwrap_err();
+    assert!(matches!(err.kind, SemanticErrorKind::OperandTypeMismatch { .. }));
+    // t == 1 → `==` の位置
+    assert_eq!((err.span.line, err.span.col), (2, 5));
+}
