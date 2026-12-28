@@ -93,8 +93,8 @@ impl<'a> Tokenizer<'a> {
             }
         }
 
-        let text = std::str::from_utf8(&self.source[start..self.pos])
-            .expect("source must be valid utf-8");
+        let text =
+            std::str::from_utf8(&self.source[start..self.pos]).expect("source must be valid utf-8");
 
         // Rust の f64 パーサは "3." を 3.0 として受理してしまうので、明示的に弾く
         if has_dot && !text.ends_with(|c: char| c.is_ascii_digit()) {
@@ -363,10 +363,7 @@ mod tests {
     #[test]
     fn type_char_only_after_colon() {
         // ':' なしの 'i' はただの Ident
-        assert_eq!(
-            kinds("i"),
-            vec![TokenKind::Ident('i'), TokenKind::Eof]
-        );
+        assert_eq!(kinds("i"), vec![TokenKind::Ident('i'), TokenKind::Eof]);
         // ':' 直後は TypeChar
         assert_eq!(
             kinds(":i"),
@@ -412,7 +409,10 @@ mod tests {
 
     #[test]
     fn string_literal_empty() {
-        assert_eq!(kinds(r#""""#), vec![TokenKind::Str(String::new()), TokenKind::Eof]);
+        assert_eq!(
+            kinds(r#""""#),
+            vec![TokenKind::Str(String::new()), TokenKind::Eof]
+        );
     }
 
     #[test]

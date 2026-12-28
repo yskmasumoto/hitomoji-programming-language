@@ -318,6 +318,10 @@ cargo test
 # Lint (clippy clean を維持)
 cargo clippy --all-targets -- -D warnings
 
+# フォーマット (CI の rustfmt チェックが通らない PR はマージできない)
+cargo fmt          # 整形
+cargo fmt --check  # 確認のみ
+
 # 統合テストは cc を呼ぶため、cc が無い環境では自動スキップされる
 ```
 

@@ -90,7 +90,10 @@ impl Parser {
                 break;
             }
             if matches!(self.peek().kind, TokenKind::Eof) {
-                return Err(ParseError::new(ParseErrorKind::UnexpectedEof, self.peek().span));
+                return Err(ParseError::new(
+                    ParseErrorKind::UnexpectedEof,
+                    self.peek().span,
+                ));
             }
             stmts.push(self.parse_statement()?);
         }
@@ -420,7 +423,9 @@ mod tests {
 
     fn parse_err(src: &str) -> ParseError {
         let tokens = Tokenizer::new(src).tokenize().expect("tokenize");
-        Parser::new(tokens).parse().expect_err("expected parse error")
+        Parser::new(tokens)
+            .parse()
+            .expect_err("expected parse error")
     }
 
     fn strip_expr(e: &Expr) -> Expr {
@@ -584,7 +589,10 @@ mod tests {
     #[test]
     fn parentheses_override_precedence() {
         let expected = bin(BinOp::Mul, bin(BinOp::Add, int(1), int(2)), int(3));
-        assert_eq!(stmts("O (1 + 2) * 3\n"), vec![st(StmtKind::Output(expected))]);
+        assert_eq!(
+            stmts("O (1 + 2) * 3\n"),
+            vec![st(StmtKind::Output(expected))]
+        );
     }
 
     #[test]
@@ -656,7 +664,10 @@ mod tests {
 
     #[test]
     fn string_literal_output() {
-        assert_eq!(stmts("O \"hi\"\n"), vec![st(StmtKind::Output(string("hi")))]);
+        assert_eq!(
+            stmts("O \"hi\"\n"),
+            vec![st(StmtKind::Output(string("hi")))]
+        );
     }
 
     #[test]
@@ -775,13 +786,17 @@ mod tests {
 
     #[test]
     fn span_of_function_params_and_nested_stmts() {
-        let src = "\nF g:i (a:i, b:i) {\n  I (a < b) {\n    R a\n  }\n  W (a < b) {\n  }\n  R b\n}\n";
+        let src =
+            "\nF g:i (a:i, b:i) {\n  I (a < b) {\n    R a\n  }\n  W (a < b) {\n  }\n  R b\n}\n";
         let f = &parse_src(src).functions[0];
         assert_eq!(f.span, Span::new(2, 1));
         assert_eq!(f.params[0].span, Span::new(2, 8));
         assert_eq!(f.params[1].span, Span::new(2, 13));
         assert_eq!(f.body[0].span, Span::new(3, 3)); // I
-        let StmtKind::If { cond, then_branch, .. } = &f.body[0].kind else {
+        let StmtKind::If {
+            cond, then_branch, ..
+        } = &f.body[0].kind
+        else {
             panic!("expected If");
         };
         assert_eq!(cond.span, Span::new(3, 8)); // '<'

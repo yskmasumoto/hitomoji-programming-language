@@ -68,5 +68,11 @@ fn strings_fixture_parses() {
     assert_eq!(g.return_type, TypeRef::Str);
     assert_eq!(g.params[0].ty, TypeRef::Str);
     let m = &p.functions[1];
-    assert!(m.body.iter().any(|s| matches!(s.kind, StmtKind::Get { ty: TypeRef::Str, .. })));
+    assert!(m.body.iter().any(|s| matches!(
+        s.kind,
+        StmtKind::Get {
+            ty: TypeRef::Str,
+            ..
+        }
+    )));
 }

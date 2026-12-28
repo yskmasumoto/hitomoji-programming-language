@@ -47,14 +47,12 @@ fn compile_and_run_output(h1_source: &str, input: &str) -> Option<std::process::
 
     let tokens = Tokenizer::new(h1_source).tokenize().expect("tokenize");
     let program = Parser::new(tokens).parse().expect("parse");
-    SemanticAnalyzer::new()
-        .analyze(&program)
-        .expect("semantic");
+    SemanticAnalyzer::new().analyze(&program).expect("semantic");
     let c_source = emit_c(&program);
 
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let work_dir: PathBuf = std::env::temp_dir()
-        .join(format!("h1c_test_{}_{}", std::process::id(), n));
+    let work_dir: PathBuf =
+        std::env::temp_dir().join(format!("h1c_test_{}_{}", std::process::id(), n));
     std::fs::create_dir_all(&work_dir).expect("create temp dir");
 
     let c_path = work_dir.join("a.c");
